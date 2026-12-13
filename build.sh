@@ -21,6 +21,10 @@ PACMAN_CONF="$PROFILE_DIR/pacman.conf"
 OVERLAY_DIR="$PROFILE_DIR/airootfs"
 ISO_NAME="$TARGET_NAME-$TARGET_BUILD_VERSION-$BUILD_DATE-$TARGET_ARCH"
 INSTALL_DIR="arch"
+# Stable search UUID shared by the kernel cmdline (archisosearchuuid) and the
+# /boot/<uuid>.uuid marker file GRUB/the archiso hook search for. Format
+# matches archiso's own (YYYY-mm-dd-HH-MM-SS-00).
+ISO_UUID="${ISO_UUID:-$(date +%Y-%m-%d-%H-%M-%S-00)}"
 
 #---------------------------------------------------------------------------
 # helpers
@@ -221,6 +225,7 @@ render_bootloader() {
     local tmpl root="$WORK_DIR/iso-root"
     local -A vars=(
         [%ARCHISO_LABEL%]="$ISO_LABEL"
+        [%ARCHISO_UUID%]="$ISO_UUID"
         [%INSTALL_DIR%]="$INSTALL_DIR"
         [%ARCH%]="$TARGET_ARCH"
         [%KERNEL_PARAMS%]=""
@@ -258,10 +263,10 @@ build_efi_binary() {
     [[ -f "$menu_cfg" ]] || return 0
     command -v grub-mkstandalone >/dev/null || { print_warn "grub-mkstandalone missing; skipping EFI payload"; return 0; }
 
-    # Marker file on ISO 9660 for GRUB to search for.
-    local uuid search_file
-    uuid="$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s' "$ISO_NAME")"
-    search_file="/boot/${uuid}.uuid"
+    # Marker file on ISO 9660 for GRUB to search for. Use the SAME ISO_UUID
+    # that render_bootloader() baked into archisosearchuuid= in the menu, so
+    # GRUB's search and the kernel's archiso hook agree on one marker.
+    local search_file="/boot/${ISO_UUID}.uuid"
     mkdir -p "$root/boot"
     : > "$root$search_file"
 

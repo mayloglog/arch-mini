@@ -26,6 +26,7 @@
 | `mcopy EFI payload failed` / `Disk full` | EFI 镜像 | [F](#f-包名与工具参数坑) |
 | `xorriso Access to file is not allowed` | 权限 | [F](#f-包名与工具参数坑) |
 | GRUB `vmlinuz not found` / `load the kernel first` | 路径/root | [D](#d-iso-打包与启动) |
+| `device '/dev/disk/by-label/...' not found` / 落入 `[rootfs ~]#` | 卷定位 | [D](#d-iso-打包与启动) |
 
 ## A. 命名与架构
 
@@ -62,6 +63,7 @@
 - `build.sh` 从 rootfs 的 `/usr/lib/modules` 推断内核版本，从 `/boot` 取 `vmlinuz*` 与 `initramfs*img`；两者缺失会直接失败。
 - **内核/initramfs 的 ISO 内路径必须是 `$INSTALL_DIR/boot/$ARCH/`（即 `arch/boot/x86_64/`）**：grub/syslinux 模板写的是 `/%INSTALL_DIR%/boot/%ARCH%/vmlinuz` 与 `.../initramfs.img`。曾把内核复制到 `boot/$ARCH/`（少 `arch/` 前缀），VirtualBox 里 GRUB 报 `file '/arch/boot/x86_64/vmlinuz' not found` + `you need to load the kernel first`。`copy_kernel()` 的目标路径与 `prepare_iso_dirs()` 的 mkdir 都必须用 `$INSTALL_DIR/boot/$TARGET_ARCH`；Eltorito 的 `efiboot.img` 则仍在 `boot/$ARCH/`，与内核路径无关。
 - **EFI 版 GRUB 必须两段式引导（`search --set=root` + `configfile`）**：`BOOTX64.EFI`（grub-mkstandalone）若直接内嵌菜单 cfg，EFI 启动时 GRUB 的 `root` 停在 EFI 分区，加载 ISO 主分区上的内核会失败——现象是 GRUB 菜单能显示，但选内核报 `file '.../vmlinuz' not found`，无论路径写 `/arch/boot/x86_64` 还是 `/boot/x86_64` 都找不到。现按官方 archiso 做法：`build_efi_binary()` 生成 `/boot/<uuid>.uuid` 标记文件，内嵌的 stub cfg 从 `cmdpath` 取 hint、`search --no-floppy --set=archiso_device --file <uuid> --hint`，再 `set root` + `configfile (...)/boot/grub/grub.cfg`；真正的菜单 cfg 仍落在 ISO 的 `/boot/grub/grub.cfg`。只改内核路径前缀无法解决此问题，不要回退成直接内嵌菜单。
+- **内核参数用 `archisosearchuuid`，不用 `archisolabel`**：新版 mkinitcpio-archiso 下，救援 shell 里 `/dev/disk/by-label/` 目录可能根本不存在、`blkid` 也不在，导致 `archisolabel=ARCH_MINI` 找不到卷，卡在 `device '/dev/disk/by-label/ARCH_MINI' not found` 并落入 `[rootfs ~]#` 救援 shell（`hostname: not found`）。官方已改用 `archisosearchuuid=<uuid>` + ISO 上的 `/boot/<uuid>.uuid` 标记文件（hook 用 `search --file` 定位，不依赖 udev by-label）。本项目：`build.sh` 定义全局 `ISO_UUID`（默认 `date +%Y-%m-%d-%H-%M-%S-00`），`render_bootloader()` 替换模板的 `%ARCHISO_UUID%`，两个 profile 的 grub/syslinux 内核行都写 `archisosearchuuid=%ARCHISO_UUID%`，EFI stub 用同一个 `$ISO_UUID` 生成标记文件——三处必须一致，改一处要同步。BIOS/syslinux 同样因此受益。
 - GRUB/syslinux 配置由 profile 提供（缺省回退到 `/usr/share/archiso/configs/releng/`），`%*` 模板变量由 `profiledef.sh` 替换；EFI 用 `grub-mkstandalone` 生成内嵌配置的 `BOOTX64.EFI`。
 - xorriso 生成 BIOS + EFI 双引导混合 ISO 并设置 `-isohybrid-gpt-basdat`；修改引导参数时两个配置都要改。
 
