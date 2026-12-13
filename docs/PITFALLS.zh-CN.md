@@ -24,6 +24,7 @@
 | `mkinitcpio -p archiso` 不生成镜像 | 工具参数 | [F](#f-包名与工具参数坑) |
 | `mksquashfs: Unrecognised compressor option -Xdict-size` | 工具参数 | [F](#f-包名与工具参数坑) |
 | `mcopy EFI payload failed` / `Disk full` | EFI 镜像 | [F](#f-包名与工具参数坑) |
+| `xorriso Access to file is not allowed` | 权限 | [F](#f-包名与工具参数坑) |
 
 ## A. 命名与架构
 
@@ -81,6 +82,7 @@
 - **`pacman.conf` 必须有 `Architecture = auto`**：用 `-C` 指定自定义 pacman.conf 时，宿主 `/etc/pacman.d/mirrorlist` 里的 `$arch` 无法解析，报 `mirror ... contains the '$arch' variable, but no 'Architecture' is defined`。两个 profile 的 `[options]` 都要加这一行。
 - **构建日志要落成文件才能随 artifact 上传**：CI 构建步骤用 `... 2>&1 | tee build.log`，上传步骤（`if: always()`）的 `path` 包含 `build.log`。GitHub Actions 的 bash 带 `-o pipefail`，`tee` 返回 0 不会掩盖 `docker run` 的失败。否则失败时 artifact 里既无 ISO 也无日志，只能点进 step 看原始输出。
 - **`mksquashfs` 的 `-Xdict-size` 不能用于 zstd**：默认压缩已改为 xz；zstd 只接受 `-Xcompression-level`，遇到 `-Xdict-size 100%` 会直接 `Unrecognised compressor option` 并退出。`make_squashfs()` 只保留通用的 `-b 1M`，因此 xz/zstd/gzip/lzo 都能用；换压缩算法时也要先确认选项是否被支持。
+- **xorriso 报 `Access to file is not allowed` / Grafting failed**：mkinitcpio 用 mktemp 生成 initramfs（mode 0600、root 所有），`copy_kernel()` 又用 `sudo cp` 保留该权限，而 xorriso 以普通 `builder` 用户运行，读不到 `/boot/*/initramfs.img`。`pack_iso()` 调 xorriso 前已加 `sudo chmod -R a+rX "$WORK_DIR/iso-root"` 统一修正可读权限；删掉会在 CI 里复现此错。
 - **日志里几类告警不阻断**：`archlinux-keyring` 安装时的 `There is no secret key available to sign with`、mkinitcpio 的 `failed to detect root filesystem`（`autodetect` hook）、`mksquashfs` 的 `Unrecognised xattr prefix system.posix_acl_*` 都只打印警告；对应步骤仍显示 `[ OK ]`。不要把它们当成构建失败原因。
 
 ## 交接检查清单

@@ -313,6 +313,11 @@ pack_iso() {
         cp /usr/lib/syslinux/bios/libutil.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
         cp /usr/lib/syslinux/bios/vesamenu.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
     fi
+    # mkinitcpio creates the initramfs via mktemp (mode 0600, owner root), and
+    # copy_kernel uses sudo cp, so those payload files stay unreadable to the
+    # normal builder user that runs xorriso. Make the whole ISO tree readable
+    # before grafting, otherwise libisofs reports "Access to file is not allowed".
+    $SUDO chmod -R a+rX "$WORK_DIR/iso-root"
     xorriso -as mkisofs "${xorriso_opts[@]}" || { print_error "xorriso failed"; exit 1; }
     sha256sum "$out" > "$out.sha256"
     judge "Build ISO: $ISO_NAME.iso"
