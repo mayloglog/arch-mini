@@ -74,6 +74,9 @@
 - **`pacstrap` 没有 `-d` 参数**：官方手册里只有 `-C`（指定 pacman.conf）、`-c`（用宿主缓存）、`-K`（初始化目标 keyring）、`-G`/`-M`（不复制宿主 keyring/mirrorlist）等。误用 `-d` 会直接报错。本项目用 `-C "$PACMAN_CONF" -c "$BUILD_ROOT"`，并保持默认行为把宿主 keyring/mirrorlist 复制进目标（profile 的 pacman.conf 用 `Include=/etc/pacman.d/mirrorlist`）。
 - **mkinitcpio preset 格式**：`/etc/mkinitcpio.d/archiso.preset` 必须用 `PRESETS=('default')` + `ALL_config` + `ALL_kver` + `default_image`。写成 `PRESET_CONFIG` / `PRESET_IMAGE` 这类变量名 `mkinitcpio -p archiso` 不认，不会生成 initramfs。`archiso` hook 由 `mkinitcpio-archiso` 包提供（官方 issue #30 要求与 mkinitcpio 一并列入包清单）。
 - **EFI Eltorito 镜像**：`mtools` 不能凭空写入不存在的镜像；先用 `truncate -s 8M` 建稀疏文件，再 `mformat -i ... -F ::`，然后 `mcopy`。不要写成 `mformat -F :::`。
+- **`profiledef.sh` 关联数组必须显式 `declare -A`**：`file_permissions=(["/etc/shadow"]="0:0:400")` 在 `mkarchiso` 里能跑，是因为它 source 前已 `declare -A`；本项目 `build.sh` 的 `read_profiledef()` 直接 source，不声明就会把字符串 key 当算术下标，报 `arithmetic syntax error: operand expected`。两个 profile 都写成 `declare -A file_permissions=(...)`。
+- **`pacman.conf` 必须有 `Architecture = auto`**：用 `-C` 指定自定义 pacman.conf 时，宿主 `/etc/pacman.d/mirrorlist` 里的 `$arch` 无法解析，报 `mirror ... contains the '$arch' variable, but no 'Architecture' is defined`。两个 profile 的 `[options]` 都要加这一行。
+- **构建日志要落成文件才能随 artifact 上传**：CI 构建步骤用 `... 2>&1 | tee build.log`，上传步骤（`if: always()`）的 `path` 包含 `build.log`。GitHub Actions 的 bash 带 `-o pipefail`，`tee` 返回 0 不会掩盖 `docker run` 的失败。否则失败时 artifact 里既无 ISO 也无日志，只能点进 step 看原始输出。
 
 ## 交接检查清单
 

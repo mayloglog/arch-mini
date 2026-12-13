@@ -21,7 +21,7 @@ airootfs_image_tool_options=('-comp' 'zstd' '-b' '1M')
 kernel_params_x86_64=""
 
 # Files that need explicit ownership/mode (airootfs overlay forces 644/755).
-file_permissions=(
+declare -A file_permissions=(
   ["/etc/shadow"]="0:0:400"
   ["/etc/gshadow"]="0:0:400"
   ["/etc/sudoers.d"]="0:0:440"
