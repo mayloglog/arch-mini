@@ -82,8 +82,10 @@ build_rootfs() {
     mkdir -p "$PACMAN_CACHE_DIR"
     $SUDO mkdir -p "$BUILD_ROOT"
 
-    # pacstrap writes straight into the persistent host cache directory.
-    $SUDO pacstrap -C "$PACMAN_CONF" -d "$BUILD_ROOT" \
+    # pacstrap has no -d flag; -c uses the host package cache. Default
+    # behaviour copies the host keyring and mirrorlist into the target, which
+    # is what our pacman.conf's Include=/etc/pacman.d/mirrorlist needs.
+    $SUDO pacstrap -C "$PACMAN_CONF" -c "$BUILD_ROOT" \
         $(grep -vE '^[[:space:]]*(#|$)' "$PKGS_FILE") || {
             print_error "pacstrap failed"; exit 1;
         }
@@ -236,12 +238,18 @@ pack_iso() {
         -o "$out" "$WORK_DIR/iso-root"
     )
     # Eltorito EFI image: a small FAT image holding the standalone bootloader.
+    local efi_img="$WORK_DIR/iso-root/boot/$TARGET_ARCH/efiboot.img"
     if [[ -f "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" ]]; then
         mkdir -p "$WORK_DIR/efi-tmp/EFI/BOOT"
         cp "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" "$WORK_DIR/efi-tmp/EFI/BOOT/BOOTX64.EFI"
-        $SUDO mformat -i "$WORK_DIR/iso-root/boot/$TARGET_ARCH/efiboot.img" -F ::: 2>/dev/null || true
-        $SUDO mcopy -i "$WORK_DIR/iso-root/boot/$TARGET_ARCH/efiboot.img" -s \
-            "$WORK_DIR/efi-tmp/EFI" ::
+        # mtools cannot create a new image from nothing; seed it with a
+        # sparse file and format before copying files in.
+        truncate -s 8M "$efi_img"
+        $SUDO mformat -i "$efi_img" -F :: || { print_error "mformat failed"; exit 1; }
+        $SUDO mcopy -i "$efi_img" -s "$WORK_DIR/efi-tmp/EFI" :: || {
+            print_error "mcopy EFI payload failed"; exit 1;
+        }
+        judge "Build EFI Eltorito image"
     else
         # Drop the EFI Eltorito branch when no EFI binary is available.
         local -a filtered=()

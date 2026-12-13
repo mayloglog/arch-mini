@@ -18,7 +18,7 @@ DEPS := \
   grub \
   dosfstools \
   mtools \
-  whiptail \
+  libnewt \
   wget
 
 TARGET_DISTRO ?= $(shell bash -c 'source ./args.sh; printf "%s\n" "$$TARGET_DISTRO"')

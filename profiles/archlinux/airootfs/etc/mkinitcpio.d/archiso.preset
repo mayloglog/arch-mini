@@ -1,9 +1,7 @@
-# mkinitcpio preset used by build.sh --iso.
-# The 'archiso' hook is provided by the mkinitcpio-archiso package.
-ALL_config="/etc/mkinitcpio.conf"
-
-PRESET_CONFIG="/etc/mkinitcpio.conf"
-PRESET_IMAGE="/boot/initramfs-linux.img"
-PRESET_OPTIONS=()
-PRESET_FALLBACK_IMAGE="/boot/initramfs-linux-fallback.img"
-PRESET_FALLBACK_OPTIONS=(-S autodetect)
+# mkinitcpio preset used by build.sh --iso (mkinitcpio -p archiso).
+# The 'archiso' hook comes from the mkinitcpio-archiso package.
+PRESETS=('default')
+ALL_config='/etc/mkinitcpio.conf'
+ALL_kver='/boot/vmlinuz-linux'
+default_image='/boot/initramfs-linux.img'
+default_options=''

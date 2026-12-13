@@ -18,4 +18,4 @@ nano
 vim
 bash-completion
 sudo
-whiptail
+libnewt

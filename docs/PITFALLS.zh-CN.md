@@ -19,6 +19,9 @@
 | 中文 locale 不生效 | rootfs | [C](#c-rootfs-构建) |
 | 启动卡住、EFI 无法引导 | ISO | [D](#d-iso-打包与启动) |
 | CI 构建失败 | CI | [E](#e-github-actions) |
+| `target not found: whiptail` | 包名 | [F](#f-包名与工具参数坑) |
+| `pacstrap` 报无效选项 | 工具参数 | [F](#f-包名与工具参数坑) |
+| `mkinitcpio -p archiso` 不生成镜像 | 工具参数 | [F](#f-包名与工具参数坑) |
 
 ## A. 命名与架构
 
@@ -62,6 +65,15 @@
 - 宿主依赖需在容器初始化时自行安装完整清单（见 workflow）；与 `make bootstrap` 的 `DEPS` 保持一致，改依赖时两处都要更新。
 - 成功标记不需要写文件（与 fedora-Mini 不同）：本 workflow 直接以 `build.sh` 退出码判定。
 - 上传步骤用 `if: always()` + `if-no-files-found: warn`，失败时仍拿到 ISO/日志；产物仅保留 1 天。
+
+## F. 包名与工具参数坑
+
+以下均为实测/CI 报错后核对官方文档确认的，改回错误写法会让构建再次失败：
+
+- **`whiptail` 不是 Arch 包名**：Arch 官方仓库没有名为 `whiptail` 的包，`whiptail` 命令由 `libnewt` 提供（`usr/bin/whiptail`）。宿主依赖（`makefile` 的 `DEPS`、CI 容器初始化）和 ISO 包列表（`packages.<arch>`）都必须写 `libnewt`；脚本里的命令调用和 `command -v whiptail` 保持不变。
+- **`pacstrap` 没有 `-d` 参数**：官方手册里只有 `-C`（指定 pacman.conf）、`-c`（用宿主缓存）、`-K`（初始化目标 keyring）、`-G`/`-M`（不复制宿主 keyring/mirrorlist）等。误用 `-d` 会直接报错。本项目用 `-C "$PACMAN_CONF" -c "$BUILD_ROOT"`，并保持默认行为把宿主 keyring/mirrorlist 复制进目标（profile 的 pacman.conf 用 `Include=/etc/pacman.d/mirrorlist`）。
+- **mkinitcpio preset 格式**：`/etc/mkinitcpio.d/archiso.preset` 必须用 `PRESETS=('default')` + `ALL_config` + `ALL_kver` + `default_image`。写成 `PRESET_CONFIG` / `PRESET_IMAGE` 这类变量名 `mkinitcpio -p archiso` 不认，不会生成 initramfs。`archiso` hook 由 `mkinitcpio-archiso` 包提供（官方 issue #30 要求与 mkinitcpio 一并列入包清单）。
+- **EFI Eltorito 镜像**：`mtools` 不能凭空写入不存在的镜像；先用 `truncate -s 8M` 建稀疏文件，再 `mformat -i ... -F ::`，然后 `mcopy`。不要写成 `mformat -F :::`。
 
 ## 交接检查清单
 
