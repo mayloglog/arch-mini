@@ -17,6 +17,7 @@
 | mkarchiso 不能两阶段开发 | 架构 | [A](#a-命名与架构) |
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
+| 所有包 `target not found`（Windows 共享目录构建） | CRLF 行尾 | [C](#c-rootfs-构建) |
 | 手动装 lightdm 后服务秒退、`start-limit-hit`、无 greeter | rootfs | [C](#c-rootfs-构建) |
 | 中文 locale 不生效 | rootfs | [C](#c-rootfs-构建) |
 | 换系统后 `make chroot` / `make iso` 报 `Missing tool` | 跨宿主 | [C](#c-rootfs-构建) |
@@ -61,6 +62,7 @@
 
 ## C. rootfs 构建
 
+- **从 Windows 共享目录（如 `/mnt/D/arch-mini`）在 Linux 虚拟机里 `make`，`pacstrap` 报所有包 `target not found: base` / `base-devel` / `linux`…**：不是软件源问题，是 CRLF 行尾污染。`profiles/*/packages.x86_64` 每行实际是 `base\r`，`grep -vE` 读出的包名带回车符，pacman 自然找不到。原 `fix-perms` 只归一化 `*.sh`，已扩展为同时处理 `packages.*`、`bootstrap_packages.*`、`*.conf`、`*.preset` 等数据文件，所以重跑 `make` 会自动修复；旧版本可手动 `sed -i 's/\r$//' profiles/*/packages.* ...`。排查时用 `od -c` 看字节最可靠（`grep -q $'\r'` 在部分 shell 下会假阴性）。
 - `pacstrap --root` 不运行 systemd presets，需显式 `systemctl enable`（`mods/01-base-mod` 启用 `getty@tty1`、`serial-getty@ttyS0`、`systemd-networkd`）。否则 ISO 到 `graphical.target` 但没有登录提示，看起来像死机。
 - **手动 chroot 装 lightdm 后服务秒退（`status=1` / `start-limit-hit`）：缺运行时目录**。同一个 `pacstrap` 根因的另一面——`systemd` 的 tmpfiles.d 没跑，lightdm 包带的 `/usr/lib/tmpfiles.d/lightdm.conf` 没被应用，三个目录不会自动建：
 

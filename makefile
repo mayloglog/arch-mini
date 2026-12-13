@@ -28,7 +28,10 @@ TARGET_ARCH ?= $(shell env -u TARGET_ARCH bash -c 'source ./args.sh; printf "%s\
 
 fix-perms:
 	@echo "[MAKE] Restoring executable permissions and Unix line endings..."
-	@sed -i 's/\r$$//' ./*.sh mods/*.sh mods/*/install.sh profiles/*/*.sh 2>/dev/null || true
+	@sed -i 's/\r$$//' ./*.sh mods/*.sh mods/*/install.sh profiles/*/*.sh \
+	  profiles/*/packages.* profiles/*/bootstrap_packages.* \
+	  profiles/*/*.conf profiles/*/airootfs/etc/*.conf \
+	  profiles/*/airootfs/etc/mkinitcpio.d/*.preset 2>/dev/null || true
 	@chmod +x ./*.sh mods/*.sh mods/*/install.sh profiles/*/*.sh 2>/dev/null || true
 
 help:

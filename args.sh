@@ -56,12 +56,19 @@ export ISO_LABEL="${ISO_LABEL:-ARCH_MINI}"
 # Downloaded package cache
 #==========================
 # Set to 1 to keep downloaded .pacman packages between builds. LOCAL BUILDS
-# ONLY: ./pacman-cache is bind-mounted into the chroot and pacstrap uses a
-# temporary pacman.conf pointing CacheDir at it, so downloads land there
-# directly. CI sets CI=1 and keeps the original host-cache behaviour (fresh
-# cache on every runner).
+# ONLY: ./pacman-cache is bind-mounted onto the chroot's /var/cache/pacman,
+# and pacstrap uses a temporary pacman.conf pointing CacheDir at
+# ./pacman-cache/pkg, so every download lands there directly. Packages already
+# inside the rootfs are moved out before the bind (one copy on disk, never
+# overwritten), and the cache is excluded from the ISO squashfs. CI sets CI=1
+# and keeps the original host-cache behaviour (fresh cache on every runner).
 export KEEP_DOWNLOADED_PKGS="${KEEP_DOWNLOADED_PKGS:-1}"
 export PACMAN_CACHE_DIR="$SCRIPT_DIR/pacman-cache"
+
+# A flaky mirror can time out on a single .sig and roll back the whole
+# pacstrap transaction. Retry a few times; cached packages are reused on each
+# attempt, so a retry only re-fetches what actually failed. Set to 1 to disable.
+export PACSTRAP_RETRIES="${PACSTRAP_RETRIES:-3}"
 
 #==========================
 # SquashFS compression

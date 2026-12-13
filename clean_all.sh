@@ -10,6 +10,7 @@ echo "Cleaning build artifacts (package cache is kept)..."
 # Never delete rootfs while its cache/bind mounts are still active.
 for mp in \
     "$BUILD_ROOT/var/cache/pacman/pkg" \
+    "$BUILD_ROOT/var/cache/pacman" \
     "$BUILD_ROOT/dev" "$BUILD_ROOT/proc" "$BUILD_ROOT/sys" "$BUILD_ROOT/run" \
     "$BUILD_ROOT/etc/resolv.conf"; do
     mountpoint -q "$mp" 2>/dev/null && sudo umount -lf "$mp" 2>/dev/null || true

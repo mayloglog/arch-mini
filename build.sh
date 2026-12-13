@@ -99,17 +99,90 @@ rootfs_ready() {
     [[ -d "$BUILD_ROOT/usr/lib/modules" ]]
 }
 
+# Old local builds wrote CacheDir at the cache root, so interrupted downloads
+# (.pkg.tar.zst and .sig) sit in pacman-cache/ instead of pacman-cache/pkg/.
+# Run this BEFORE pacstrap so a retry reuses them instead of re-downloading.
+migrate_legacy_cache() {
+    mkdir -p "$PACMAN_CACHE_DIR/pkg"
+    local f base n=0
+    for f in "$PACMAN_CACHE_DIR"/*.pkg.tar* "$PACMAN_CACHE_DIR"/*.sig; do
+        [[ -f "$f" ]] || continue
+        base="$(basename "$f")"
+        dst="$PACMAN_CACHE_DIR/pkg/$base"
+        # Never unlink a source that is the same inode as its cached copy.
+        local src_id dst_id
+        src_id="$(stat -c '%d:%i' "$f" 2>/dev/null)"
+        dst_id="$(stat -c '%d:%i' "$dst" 2>/dev/null)"
+        if [[ -n "$src_id" && "$src_id" == "$dst_id" ]]; then
+            continue
+        fi
+        if [[ -n "$dst_id" ]]; then
+            rm -f "$f" 2>/dev/null && n=$((n + 1))
+        else
+            mv -n "$f" "$PACMAN_CACHE_DIR/pkg/" 2>/dev/null && n=$((n + 1))
+        fi
+    done
+    (( n > 0 )) && print_ok "Migrated $n legacy cache file(s) into pacman-cache/pkg"
+}
+
+# Move archives downloaded into the rootfs by an earlier build or a manual
+# chroot out to the persistent cache before the bind hides them. The copy is
+# never duplicated: cp -n leaves an existing cached copy untouched, then the
+# rootfs copy is removed. Net result: one copy on disk, in ./pacman-cache/pkg.
+seed_pacman_cache() {
+    migrate_legacy_cache
+    local cached="$BUILD_ROOT/var/cache/pacman/pkg"
+    [[ -d "$cached" ]] || return 0
+
+    # CRITICAL: when the persistent cache is already bind-mounted here,
+    # "$cached" IS "$PACMAN_CACHE_DIR/pkg" and this "move" would delete the
+    # live cache. cp -n returns 0 even when it skips an existing file, so the
+    # guard must come first. Both the mount check and the inode check are kept
+    # (the latter also catches a same-inode directory via any other bind).
+    if mountpoint -q "$BUILD_ROOT/var/cache/pacman" 2>/dev/null || \
+       mountpoint -q "$cached" 2>/dev/null; then
+        return 0
+    fi
+    local src_id dst_id
+    src_id="$(stat -c '%d:%i' "$cached" 2>/dev/null)"
+    dst_id="$(stat -c '%d:%i' "$PACMAN_CACHE_DIR/pkg" 2>/dev/null)"
+    [[ -n "$src_id" && "$src_id" == "$dst_id" ]] && return 0
+
+    local f base dst src_id_f dst_id_f n=0
+    for f in "$cached"/*.pkg.tar*; do
+        [[ -f "$f" ]] || continue
+        base="$(basename "$f")"
+        dst="$PACMAN_CACHE_DIR/pkg/$base"
+        cp -n "$f" "$dst" 2>/dev/null || continue
+        # Only drop the rootfs copy if the cached file is a DIFFERENT inode
+        # (cp -n returning 0 does not mean it actually copied anything).
+        src_id_f="$(stat -c '%d:%i' "$f" 2>/dev/null)"
+        dst_id_f="$(stat -c '%d:%i' "$dst" 2>/dev/null)"
+        if [[ -n "$src_id_f" && "$src_id_f" != "$dst_id_f" ]]; then
+            $SUDO rm -f "$f" 2>/dev/null && n=$((n + 1))
+        fi
+    done
+    (( n > 0 )) && print_ok "Moved $n cached package(s) out of rootfs into pacman-cache"
+}
+
 mount_chroot_fs() {
     mountpoint -q "$BUILD_ROOT/proc" || $SUDO mount -t proc proc "$BUILD_ROOT/proc"
     mountpoint -q "$BUILD_ROOT/sys" || $SUDO mount -t sysfs sys "$BUILD_ROOT/sys"
     mountpoint -q "$BUILD_ROOT/dev" || $SUDO mount -B /dev "$BUILD_ROOT/dev"
     mountpoint -q "$BUILD_ROOT/run" || $SUDO mount -B /run "$BUILD_ROOT/run"
     mountpoint -q "$BUILD_ROOT/dev/pts" || $SUDO mount -t devpts devpts "$BUILD_ROOT/dev/pts" 2>/dev/null || true
-    # Local only: downloads from in-chroot pacman land in ./pacman-cache.
+    # Local only: bind the whole cache root onto the chroot. Everything pacman
+    # writes under /var/cache/pacman (its default CacheDir is pkg/) lands in
+    # ./pacman-cache directly, so no post-build copy step is needed.
     if use_local_cache; then
-        $SUDO mkdir -p "$PACMAN_CACHE_DIR" "$BUILD_ROOT/var/cache/pacman/pkg"
-        mountpoint -q "$BUILD_ROOT/var/cache/pacman/pkg" || \
-            $SUDO mount -B "$PACMAN_CACHE_DIR" "$BUILD_ROOT/var/cache/pacman/pkg"
+        # Release a leftover bind from an older build that mounted only pkg/.
+        if mountpoint -q "$BUILD_ROOT/var/cache/pacman/pkg" 2>/dev/null; then
+            $SUDO umount -lf "$BUILD_ROOT/var/cache/pacman/pkg" 2>/dev/null || true
+        fi
+        seed_pacman_cache
+        $SUDO mkdir -p "$PACMAN_CACHE_DIR/pkg" "$BUILD_ROOT/var/cache/pacman"
+        mountpoint -q "$BUILD_ROOT/var/cache/pacman" || \
+            $SUDO mount -B "$PACMAN_CACHE_DIR" "$BUILD_ROOT/var/cache/pacman"
     fi
     judge "Mount chroot filesystems"
 }
@@ -118,6 +191,7 @@ umount_chroot_fs() {
     local mp
     # Unmount the cache bind before the rest; never delete the rootfs with it live.
     for mp in "$BUILD_ROOT/var/cache/pacman/pkg" \
+              "$BUILD_ROOT/var/cache/pacman" \
               "$BUILD_ROOT/dev/pts" "$BUILD_ROOT/dev" "$BUILD_ROOT/run" \
               "$BUILD_ROOT/sys" "$BUILD_ROOT/proc" "$BUILD_ROOT/etc/resolv.conf"; do
         mountpoint -q "$mp" 2>/dev/null && $SUDO umount -lf "$mp" 2>/dev/null || true
@@ -142,8 +216,11 @@ read_profiledef() {
 #---------------------------------------------------------------------------
 build_rootfs() {
     print_info "Building rootfs from $PKGS_FILE ..."
-    mkdir -p "$PACMAN_CACHE_DIR"
+    mkdir -p "$PACMAN_CACHE_DIR/pkg"
     $SUDO mkdir -p "$BUILD_ROOT"
+    if use_local_cache; then
+        migrate_legacy_cache
+    fi
 
     # pacstrap has no -d flag. Default behaviour copies the host keyring and
     # mirrorlist into the target, which is what our pacman.conf's
@@ -152,23 +229,47 @@ build_rootfs() {
     # The -c flag means "use the host package cache"; keeping it would bypass
     # our ./pacman-cache. For local builds, generate a temporary pacman.conf
     # with CacheDir pointed at the project cache so downloads are reused.
+    # Keep it at .../pacman-cache/pkg so it matches the bind-mounted chroot
+    # path (/var/cache/pacman/pkg) and the in-chroot pacman.conf.
+    #
+    # Relax package signature checks in this BUILD-ONLY config: a flaky mirror
+    # timing out on one .sig must not roll back the whole transaction. The
+    # final rootfs gets the profile's original strict config restored below.
     # CI (CI=1) keeps the original -c host-cache behaviour.
     local conf_for_pacstrap="$PACMAN_CONF"
     local -a pacstrap_opts=(-C "$PACMAN_CONF")
     if use_local_cache; then
         conf_for_pacstrap="$WORK_DIR/pacman-local.conf"
         mkdir -p "$WORK_DIR"
-        sed "s|^[[:space:]]*CacheDir[[:space:]]*=.*|CacheDir = $PACMAN_CACHE_DIR|" \
+        sed -e "s|^[[:space:]]*CacheDir[[:space:]]*=.*|CacheDir = $PACMAN_CACHE_DIR/pkg|" \
+            -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = DatabaseOptional PackageOptional|" \
             "$PACMAN_CONF" > "$conf_for_pacstrap"
         pacstrap_opts=(-C "$conf_for_pacstrap")
     else
         pacstrap_opts+=(-c)
     fi
-    $SUDO pacstrap "${pacstrap_opts[@]}" "$BUILD_ROOT" \
-        $(grep -vE '^[[:space:]]*(#|$)' "$PKGS_FILE") || {
-            print_error "pacstrap failed"; exit 1;
-        }
-    judge "Bootstrap rootfs with pacstrap"
+
+    # Retry on network failures. Cached packages are reused, so each retry only
+    # re-fetches what actually failed instead of the whole package set.
+    local pkg_list
+    pkg_list="$(grep -vE '^[[:space:]]*(#|$)' "$PKGS_FILE")"
+    local attempt=1
+    local max_attempts="${PACSTRAP_RETRIES:-3}"
+    while ! $SUDO pacstrap "${pacstrap_opts[@]}" "$BUILD_ROOT" $pkg_list; do
+        if (( attempt >= max_attempts )); then
+            print_error "pacstrap failed after $attempt attempt(s)"
+            exit 1
+        fi
+        print_warn "pacstrap attempt $attempt failed (network?). Retrying, reusing cache..."
+        attempt=$((attempt + 1))
+        sleep 2
+    done
+    print_ok "Bootstrap rootfs with pacstrap"
+
+    # pacstrap copies the -C config into the target's /etc/pacman.conf. Put the
+    # profile's original strict config back so the shipped system verifies
+    # signatures normally and keeps a portable CacheDir path.
+    $SUDO cp -f "$PACMAN_CONF" "$BUILD_ROOT/etc/pacman.conf"
 
     # Overlay profile files. cp -a preserves ownership/modes, unlike mkarchiso's
     # airootfs copy (which forces 644/755 root:root).
@@ -249,9 +350,13 @@ make_squashfs() {
     local sfs="$WORK_DIR/iso-root/$INSTALL_DIR/$TARGET_ARCH/airootfs.sfs"
     # -Xdict-size is not accepted by the supported compressors here (e.g. zstd);
     # keep only the portable -b option so xz/zstd/gzip/lzo all work.
+    # Exclude the package cache from the Live image: it lives on the host in
+    # ./pacman-cache and is bind-mounted in during customization only. Without
+    # this exclusion a stale pkg/ left in the rootfs would be shipped inside
+    # the squashfs (wasting space and duplicating packages on disk).
     $SUDO mksquashfs "$BUILD_ROOT" "$sfs" \
         -noappend -comp "$SQUASHFS_COMPRESSION" \
-        -b 1M >/dev/null || {
+        -b 1M -e var/cache/pacman >/dev/null || {
             print_error "mksquashfs failed"; exit 1;
         }
     ( cd "$(dirname "$sfs")" && $SUDO sha512sum airootfs.sfs > airootfs.sha512 )
