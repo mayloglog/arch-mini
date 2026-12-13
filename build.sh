@@ -245,9 +245,11 @@ pack_iso() {
         mkdir -p "$WORK_DIR/efi-tmp/EFI/BOOT"
         cp "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" "$WORK_DIR/efi-tmp/EFI/BOOT/BOOTX64.EFI"
         # mtools cannot create a new image from nothing; seed it with a
-        # sparse file and format before copying files in.
-        truncate -s 8M "$efi_img"
-        $SUDO mformat -i "$efi_img" -F :: || { print_error "mformat failed"; exit 1; }
+        # sparse file and format before copying files in. Do NOT force FAT32
+        # here: an 8-16 MiB FAT32 volume leaves too little usable space and
+        # mcopy reports "Disk full". Let mformat pick FAT16 (UEFI supports it).
+        truncate -s 16M "$efi_img"
+        $SUDO mformat -i "$efi_img" :: || { print_error "mformat failed"; exit 1; }
         $SUDO mcopy -i "$efi_img" -s "$WORK_DIR/efi-tmp/EFI" :: || {
             print_error "mcopy EFI payload failed"; exit 1;
         }

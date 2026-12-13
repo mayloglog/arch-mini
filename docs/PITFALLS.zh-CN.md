@@ -23,6 +23,7 @@
 | `pacstrap` 报无效选项 | 工具参数 | [F](#f-包名与工具参数坑) |
 | `mkinitcpio -p archiso` 不生成镜像 | 工具参数 | [F](#f-包名与工具参数坑) |
 | `mksquashfs: Unrecognised compressor option -Xdict-size` | 工具参数 | [F](#f-包名与工具参数坑) |
+| `mcopy EFI payload failed` / `Disk full` | EFI 镜像 | [F](#f-包名与工具参数坑) |
 
 ## A. 命名与架构
 
@@ -75,12 +76,13 @@
 - **`whiptail` 不是 Arch 包名**：Arch 官方仓库没有名为 `whiptail` 的包，`whiptail` 命令由 `libnewt` 提供（`usr/bin/whiptail`）。宿主依赖（`makefile` 的 `DEPS`、CI 容器初始化）和 ISO 包列表（`packages.<arch>`）都必须写 `libnewt`；脚本里的命令调用和 `command -v whiptail` 保持不变。
 - **`pacstrap` 没有 `-d` 参数**：官方手册里只有 `-C`（指定 pacman.conf）、`-c`（用宿主缓存）、`-K`（初始化目标 keyring）、`-G`/`-M`（不复制宿主 keyring/mirrorlist）等。误用 `-d` 会直接报错。本项目用 `-C "$PACMAN_CONF" -c "$BUILD_ROOT"`，并保持默认行为把宿主 keyring/mirrorlist 复制进目标（profile 的 pacman.conf 用 `Include=/etc/pacman.d/mirrorlist`）。
 - **mkinitcpio preset 格式**：`/etc/mkinitcpio.d/archiso.preset` 必须用 `PRESETS=('default')` + `ALL_config` + `ALL_kver` + `default_image`。写成 `PRESET_CONFIG` / `PRESET_IMAGE` 这类变量名 `mkinitcpio -p archiso` 不认，不会生成 initramfs。`archiso` hook 由 `mkinitcpio-archiso` 包提供（官方 issue #30 要求与 mkinitcpio 一并列入包清单）。
-- **EFI Eltorito 镜像**：`mtools` 不能凭空写入不存在的镜像；先用 `truncate -s 8M` 建稀疏文件，再 `mformat -i ... -F ::`，然后 `mcopy`。不要写成 `mformat -F :::`。
+- **EFI Eltorito 镜像的 FAT 格式**：`mtools` 不能凭空写入不存在的镜像，本项目先 `truncate -s 16M`，再 `mformat -i "$efi_img" ::`（不写 `-F`，让 mtools 自动选 FAT16），然后 `mcopy -i ... -s EFI ::`。`-F` 是强制 FAT32；8-16 MiB 的 FAT32 卷剩余空间/FAT 结构不足，`mcopy` 会报 `Disk full`（不是宿主磁盘满）。UEFI Eltorito 支持 FAT16，实测能启动。
+  - **官方 archiso 做法不同**（本地克隆 `archiso/archiso/mkarchiso` 的 `_make_efibootimg()`）：用 `du -bcs` 按实际文件动态算大小、额外加 8 MiB 余量，再用 `mkfs.fat -C -n ARCHISO_EFI` 创建（≥36 MiB 时加 `-F 32`）。官方注释明确 `mformat` 生成的镜像在部分固件上有兼容问题。本项目为简化用 mformat + FAT16；若某些机器不认引导，应改回官方的 `mkfs.fat` + 动态大小方案（需宿主装 `dosfstools`）。
 - **`profiledef.sh` 关联数组必须显式 `declare -A`**：`file_permissions=(["/etc/shadow"]="0:0:400")` 在 `mkarchiso` 里能跑，是因为它 source 前已 `declare -A`；本项目 `build.sh` 的 `read_profiledef()` 直接 source，不声明就会把字符串 key 当算术下标，报 `arithmetic syntax error: operand expected`。两个 profile 都写成 `declare -A file_permissions=(...)`。
 - **`pacman.conf` 必须有 `Architecture = auto`**：用 `-C` 指定自定义 pacman.conf 时，宿主 `/etc/pacman.d/mirrorlist` 里的 `$arch` 无法解析，报 `mirror ... contains the '$arch' variable, but no 'Architecture' is defined`。两个 profile 的 `[options]` 都要加这一行。
 - **构建日志要落成文件才能随 artifact 上传**：CI 构建步骤用 `... 2>&1 | tee build.log`，上传步骤（`if: always()`）的 `path` 包含 `build.log`。GitHub Actions 的 bash 带 `-o pipefail`，`tee` 返回 0 不会掩盖 `docker run` 的失败。否则失败时 artifact 里既无 ISO 也无日志，只能点进 step 看原始输出。
 - **`mksquashfs` 的 `-Xdict-size` 不能用于 zstd**：默认压缩已改为 xz；zstd 只接受 `-Xcompression-level`，遇到 `-Xdict-size 100%` 会直接 `Unrecognised compressor option` 并退出。`make_squashfs()` 只保留通用的 `-b 1M`，因此 xz/zstd/gzip/lzo 都能用；换压缩算法时也要先确认选项是否被支持。
-- **本轮日志里两类告警不阻断**：`archlinux-keyring` 安装时的 `There is no secret key available to sign with`、mkinitcpio 的 `failed to detect root filesystem`（`autodetect` hook）都只打印警告；日志中 pacstrap 与 initramfs 均显示 `[ OK ]`。不要把它们当成这次失败原因。
+- **日志里几类告警不阻断**：`archlinux-keyring` 安装时的 `There is no secret key available to sign with`、mkinitcpio 的 `failed to detect root filesystem`（`autodetect` hook）、`mksquashfs` 的 `Unrecognised xattr prefix system.posix_acl_*` 都只打印警告；对应步骤仍显示 `[ OK ]`。不要把它们当成构建失败原因。
 
 ## 交接检查清单
 
