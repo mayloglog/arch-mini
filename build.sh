@@ -163,7 +163,11 @@ enter_chroot() {
 #---------------------------------------------------------------------------
 prepare_iso_dirs() {
     sudo rm -rf "$WORK_DIR"
+    # Kernel/initramfs live under $INSTALL_DIR/boot/$ARCH (the path the
+    # profile's grub/syslinux configs point at); airootfs.sfs is under
+    # $INSTALL_DIR/$ARCH. The Eltorito EFI image stays in boot/$ARCH.
     mkdir -p "$WORK_DIR/iso-root/$INSTALL_DIR/$TARGET_ARCH" \
+             "$WORK_DIR/iso-root/$INSTALL_DIR/boot/$TARGET_ARCH" \
              "$WORK_DIR/iso-root/boot/$TARGET_ARCH" \
              "$WORK_DIR/iso-root/EFI/BOOT"
 }
@@ -208,8 +212,8 @@ copy_kernel() {
     vmlinuz="$(find "$BUILD_ROOT/boot" -maxdepth 1 -type f -name 'vmlinuz*' | head -1)"
     initrd="$(find "$BUILD_ROOT/boot" -maxdepth 1 -type f -name 'initramfs*img' | head -1)"
     [[ -n "$vmlinuz" && -n "$initrd" ]] || { print_error "Kernel or initramfs missing in /boot"; exit 1; }
-    $SUDO cp "$vmlinuz" "$WORK_DIR/iso-root/boot/$TARGET_ARCH/vmlinuz"
-    $SUDO cp "$initrd" "$WORK_DIR/iso-root/boot/$TARGET_ARCH/initramfs.img"
+    $SUDO cp "$vmlinuz" "$WORK_DIR/iso-root/$INSTALL_DIR/boot/$TARGET_ARCH/vmlinuz"
+    $SUDO cp "$initrd" "$WORK_DIR/iso-root/$INSTALL_DIR/boot/$TARGET_ARCH/initramfs.img"
     print_ok "Copy kernel and initramfs ($kver)"
 }
 
@@ -244,14 +248,42 @@ render_bootloader() {
 }
 
 build_efi_binary() {
-    # grub-mkstandalone embeds the rendered grub.cfg so the EFI image needs no
-    # separate partition layout beyond the Eltorito payload.
-    local cfg="$WORK_DIR/iso-root/boot/grub/grub.cfg"
-    [[ -f "$cfg" ]] || return 0
+    # Follow archiso's two-stage EFI boot: the binary embeds a small stub cfg
+    # that locates the ISO volume (search --file) and sets root, then loads the
+    # real menu from /boot/grub/grub.cfg on ISO 9660. Embedding the menu cfg
+    # directly leaves GRUB's root pointing at the EFI partition, so the kernel
+    # (which lives on the ISO) is not found even with the right path.
+    local root="$WORK_DIR/iso-root"
+    local menu_cfg="$root/boot/grub/grub.cfg"
+    [[ -f "$menu_cfg" ]] || return 0
     command -v grub-mkstandalone >/dev/null || { print_warn "grub-mkstandalone missing; skipping EFI payload"; return 0; }
+
+    # Marker file on ISO 9660 for GRUB to search for.
+    local uuid search_file
+    uuid="$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s' "$ISO_NAME")"
+    search_file="/boot/${uuid}.uuid"
+    mkdir -p "$root/boot"
+    : > "$root$search_file"
+
+    # Embedded stub cfg (mirrors archiso's grub-embed.cfg).
+    local embed_cfg="$WORK_DIR/grub-embed.cfg"
+    cat > "$embed_cfg" <<EOF
+if [ -z "\$ARCHISO_HINT" ]; then
+    regexp --set=1:ARCHISO_HINT '^\\(([^)]+)\\)' "\$cmdpath"
+fi
+if search --no-floppy --set=archiso_device --file '$search_file' --hint "\$ARCHISO_HINT"; then
+    export ARCHISO_HINT="\$archiso_device"
+fi
+if [ -n "\$ARCHISO_HINT" ] && [ -e "(\$ARCHISO_HINT)/boot/grub/grub.cfg" ]; then
+    set root="\$ARCHISO_HINT"
+    configfile "(\$ARCHISO_HINT)/boot/grub/grub.cfg"
+else
+    echo "Could not find the ISO volume for '$search_file'!"
+fi
+EOF
     $SUDO grub-mkstandalone -O x86_64-efi \
-        -o "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" \
-        "boot/grub/grub.cfg=$cfg" >/dev/null 2>&1 || {
+        -o "$root/EFI/BOOT/BOOTX64.EFI" \
+        "boot/grub/grub.cfg=$embed_cfg" >/dev/null 2>&1 || {
             print_warn "grub-mkstandalone failed; BIOS boot still available"; return 0;
         }
     print_ok "Build EFI bootloader"
