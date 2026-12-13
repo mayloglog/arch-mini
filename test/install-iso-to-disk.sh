@@ -14,16 +14,20 @@ set -euo pipefail
 # =============================================================================
 
 # ① ISO 镜像完整路径：改成你 `make iso` 生成的文件
-ISO_PATH="/path/to/arch-base-1.0.0-x86_64.iso"
+ISO_PATH="/mnt/D/arch-base-1.0.0-2612130842-x86_64.iso"
 
 # ② 目标磁盘设备：整盘，不是分区！该盘所有数据会被清空。
-#    用 `lsblk` 查看，例如 /dev/sdb 或 /dev/nvme1n1
-TARGET_DISK="/dev/sdb"
+#    你的场景：VDI 经 qemu-nbd 挂到实体机，填 /dev/nbd0
+#    （若换回普通 SATA/SCSI 盘则填 /dev/sdb；NVMe 填 /dev/nvme1n1）
+TARGET_DISK="/dev/nbd0"
 
-# ③ EFI 分区与根分区的设备名（默认是目标盘的第 1、2 分区）
-#    注意：NVMe 盘的分区名带 p，例如 /dev/nvme1n1p1、/dev/nvme1n1p2
-EFI_PART="${TARGET_DISK}1"          # EFI 系统分区（FAT32，挂到 /boot/efi）
-ROOT_PART="${TARGET_DISK}2"         # 根分区（ext4，挂到 /）
+# ③ EFI 分区与根分区的设备名（脚本会在此盘上新建第 1、2 分区）
+#    nbd / NVMe / loop 这类"设备名以数字结尾"的盘，分区名要带 p：
+#      /dev/nbd0p1、/dev/nbd0p2
+#    普通 sda/sdb/vda 这类"以字母结尾"的盘才是 /dev/sdb1、/dev/sdb2
+#    注意：nbd 写入分区表后内核常不自动生成分区节点，脚本里已加显式重读兜底
+EFI_PART="/dev/nbd0p1"              # EFI 系统分区（FAT32，挂到 /boot/efi）
+ROOT_PART="/dev/nbd0p2"             # 根分区（ext4，挂到 /）
 
 # ④ EFI 系统分区大小（MiB），建议 512，一般不用改
 EFI_SIZE_MB=512
@@ -78,12 +82,20 @@ preflight() {
     fi
 
     local missing=()
-    for tool in sgdisk mkfs.fat mkfs.ext4 unsquashfs blkid mount chroot; do
+    for tool in sgdisk partprobe blockdev mkfs.fat mkfs.ext4 unsquashfs blkid mount chroot; do
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     if ((${#missing[@]})); then
         die "缺少宿主工具：${missing[*]}"
-        # Ubuntu 上补齐： sudo apt install -y gdisk dosfstools e2fsprogs squashfs-tools
+        # Ubuntu 上补齐（partprobe 来自 parted，blockdev 来自 util-linux）：
+        #   sudo apt install -y gdisk parted dosfstools e2fsprogs squashfs-tools util-linux
+    fi
+
+    # nbd 专项提示：确认是 qemu-nbd 正常连接（而不是残留的空节点）
+    if [[ "$TARGET_DISK" == /dev/nbd* ]]; then
+        log "检测到 nbd 设备，请确认它是用 'qemu-nbd -c $TARGET_DISK xxx.vdi'（不带 -N）连接的"
+        [[ -r "/sys/block/${TARGET_DISK##*/}/pid" ]] || \
+            warn "/sys/block/${TARGET_DISK##*/}/pid 不可读：qemu-nbd 可能未连接，请检查"
     fi
 
     # 卸载目标盘上可能残留的挂载（仅限本盘分区）
@@ -103,10 +115,19 @@ partition_and_format() {
     sgdisk --zap-all "$TARGET_DISK"
     sgdisk -n "1:0:+${EFI_SIZE_MB}M" -t 1:ef00 -c 1:"EFI System" "$TARGET_DISK"
     sgdisk -n "2:0:0"                -t 2:8300 -c 2:"Arch Root"   "$TARGET_DISK"
-    partprobe "$TARGET_DISK" 2>/dev/null || true
-    udevadm settle 2>/dev/null || true
+
+    # nbd / loop 这类设备，sgdisk 写完分区表后内核不一定自动生成分区节点
+    # （普通 SATA 盘 partprobe 就够了）。依次尝试多种重读方式，最多等 5 秒。
+    local i
+    for i in 1 2 3 4 5; do
+        partprobe "$TARGET_DISK" 2>/dev/null || true
+        blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
+        udevadm settle 2>/dev/null || true
+        [[ -b "$EFI_PART" && -b "$ROOT_PART" ]] && break
+        sleep 1
+    done
     [[ -b "$EFI_PART" && -b "$ROOT_PART" ]] || \
-        die "分区设备 $EFI_PART / $ROOT_PART 未出现，请检查 ③ 的分区名"
+        die "分区设备 $EFI_PART / $ROOT_PART 仍未出现。nbd 设备请确认用 qemu-nbd -c（不带 -N）挂载，且 ③ 的分区名带 p"
 
     log "格式化 EFI(FAT32) 与根分区(ext4)"
     mkfs.fat -F32 -n ARCHEFI  "$EFI_PART"  >/dev/null
@@ -142,8 +163,12 @@ EOF
 configure_system() {
     log "在 chroot 内改造为磁盘系统（去 archiso hook、重建 initramfs、装 GRUB）"
 
-    # chroot 里没有 systemd-resolved 在跑，先给临时 DNS 用于 pacman
-    printf 'nameserver 223.5.5.5\nnameserver 8.8.8.8\n' > "$ROOT_MOUNT/etc/resolv.conf"
+    # 离线安装：grub / efibootmgr 已由包清单（packages.x86_64）预装进 rootfs，
+    # 无需 pacman 联网。这里只校验工具确实存在，缺失时给出明确提示。
+    for tool in grub-install grub-mkconfig mkinitcpio; do
+        [[ -x "$ROOT_MOUNT/usr/bin/$tool" ]] || \
+            die "rootfs 缺少 $tool：请用包含 grub/efibootmgr 的新包清单重新 make iso"
+    done
 
     mount --bind /dev  "$ROOT_MOUNT/dev"
     mount --bind /proc "$ROOT_MOUNT/proc"
@@ -166,19 +191,49 @@ ALL_kver='/boot/vmlinuz-linux'
 default_image='/boot/initramfs-linux.img'
 PRESET_EOF
 
-echo "[chroot] 安装 GRUB / efibootmgr（需要网络与可用 mirrorlist）"
-pacman -Sy --noconfirm --needed grub efibootmgr
+echo "[chroot] 离线自包含检查：确认 grub / efibootmgr / mkinitcpio 都在 rootfs 中"
+for tool in grub-install grub-mkconfig mkinitcpio; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "[chroot] 缺少 $tool，无法离线安装；请用含 grub/efibootmgr 的包清单重建 ISO" >&2
+        exit 1
+    }
+done
 
 echo "[chroot] 重建 initramfs"
 mkinitcpio -p linux
 
-echo "[chroot] 安装 UEFI GRUB 并生成菜单"
-grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=arch-mini --no-nvram --recheck
+echo "[chroot] 安装 UEFI GRUB（--removable 生成固件通用 fallback 路径）"
+# 关键坑：VBox / 多数 UEFI 固件在没有 NVRAM 启动项时，只扫描 EFI/BOOT/BOOTX64.EFI。
+# 原来的 --bootloader-id=arch-mini --no-nvram 只写 EFI/arch-mini/grubx64.efi，
+# VDI 搬到 VBox 后固件找不到 fallback，报 "failed to load Boot0001 ... Not Found"。
+# --removable 让 grub-install 把引导器装到 EFI/BOOT/BOOTX64.EFI，且不碰宿主 NVRAM
+# （正适合要在宿主机上经 nbd 制作、再搬进虚拟机启动的磁盘镜像）。
+grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck
+
+# 兜底：确保固件标准 fallback 文件确实存在（有些 grub 版本只生成 grubx64.efi）
+if [[ ! -f /boot/efi/EFI/BOOT/BOOTX64.EFI && -f /boot/efi/EFI/BOOT/grubx64.efi ]]; then
+    cp /boot/efi/EFI/BOOT/grubx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI
+fi
+[[ -f /boot/efi/EFI/BOOT/BOOTX64.EFI ]] || {
+    echo "[chroot] 缺少 EFI/BOOT/BOOTX64.EFI，UEFI 固件将无法引导此磁盘" >&2
+    exit 1
+}
+echo "[chroot] fallback 引导器已就绪：EFI/BOOT/BOOTX64.EFI"
+
 sed -i 's/^#\?GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="${KERNEL_PARAMS_EXTRA}"/' /etc/default/grub
 grub-mkconfig -o /boot/grub/grub.cfg
 
-# 恢复软链，交给磁盘系统里的 systemd-resolved 管理
-ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+# 保险：--removable 通常会生成 EFI/BOOT/grub.cfg（BOOTX64.EFI 内嵌 prefix 指向它），
+# 但个别 grub 版本只放引导器不放这个小配置；固件能加载 BOOTX64.EFI 却会掉进
+# "grub rescue>"。按文件搜索定位根分区补建一个，不依赖分区 UUID。
+if [[ ! -f /boot/efi/EFI/BOOT/grub.cfg ]]; then
+    cat > /boot/efi/EFI/BOOT/grub.cfg <<'GRUBCFG'
+search --no-floppy --file --set=root /boot/grub/grub.cfg
+set prefix=($root)/boot/grub
+configfile $prefix/grub.cfg
+GRUBCFG
+    echo "[chroot] 已补建 EFI/BOOT/grub.cfg"
+fi
 CHROOT_EOF
 
     if [[ "$SET_ROOT_PASSWORD" == "1" ]]; then
@@ -195,7 +250,10 @@ main() {
     unpack_rootfs
     write_fstab
     configure_system
-    log "完成。请关闭虚拟机、移除 ISO 虚拟光驱，然后从 $TARGET_DISK 启动。"
+    log "完成！后续步骤："
+    log "  1. 卸载残留挂载：sudo umount -R $ROOT_MOUNT $ISO_MOUNT 2>/dev/null"
+    log "  2. 断开 nbd：sudo qemu-nbd -d $TARGET_DISK"
+    log "  3. 把这块 VDI 挂回目标虚拟机，移除 ISO 光驱，以 UEFI 启动"
     log "登录：root + 你设置的密码（若跳过则为空密码，请立即 passwd）。"
     log "提示：若需 BIOS 启动，把 grub-install 改为 --target=i386-pc 并去掉 --efi-directory。"
 }

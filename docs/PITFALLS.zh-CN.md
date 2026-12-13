@@ -19,6 +19,8 @@
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
 | 中文 locale 不生效 | rootfs | [C](#c-rootfs-构建) |
 | 换系统后 `make chroot` / `make iso` 报 `Missing tool` | 跨宿主 | [C](#c-rootfs-构建) |
+| ISO 离线装磁盘时 `pacman` 解析不到镜像 / 缺 `grub-install` | 离线安装 | [C](#c-rootfs-构建) |
+| VBox 报 `failed to load Boot0001 ... Not Found`、无启动项、掉 `grub rescue>` | 离线安装 | [C](#c-rootfs-构建) |
 | `isolinux.bin` 找不到、xorriso 失败 | 跨宿主 | [C](#c-rootfs-构建) |
 | 启动卡住、EFI 无法引导 | ISO | [D](#d-iso-打包与启动) |
 | CI 构建失败 | CI | [E](#e-github-actions) |
@@ -64,6 +66,29 @@
 - 包缓存（**仅本地构建**）：`KEEP_DOWNLOADED_PKGS=1`（默认）时，`build.sh` 生成临时 pacman.conf 把 `CacheDir` 指向项目 `./pacman-cache/`，并在 chroot 阶段把该目录 bind mount 到 `/var/cache/pacman/pkg`，下载的包跨轮复用；`make clean` 不删它。CI 设 `CI=1`，走原始 `-c` 宿主缓存行为，runner 是临时的所以每轮全新下载。删除 rootfs 前必须先卸载该 bind mount（`build.sh` 与 `clean_all.sh` 的卸载列表都已含此挂载点），否则会破坏本地缓存。
 - **跨宿主构建（Arch 机器建好 rootfs → Ubuntu 机器接着定制并打包 ISO）**：只有"新建 rootfs"才强制 Arch 宿主。`makefile` 的 `bootstrap` 只在 Arch/Manjaro 通过，但 `make chroot` / `make iso` 只依赖 `fix-perms`、不经过 `bootstrap`。工具检查按阶段拆分：`check_config()` 只校验 profile 文件（与宿主无关）；`check_rootfs_tools()` 只检查 `pacstrap`，仅新建 rootfs 时调用（其宿主 keyring/mirrorlist 默认行为是 Arch 专属）；`check_iso_tools()` 检查 `mksquashfs`/`xorriso`/`mkfs.fat`/`mcopy`，打包时调用，这些都是跨发行版通用工具。`mkinitcpio` **不需要宿主安装**——`build_initramfs()` 在 chroot 内调用 rootfs 自带的副本。`build.sh --chroot` 用 `rootfs_ready()`（判断 `$BUILD_ROOT/usr/lib/modules`）分支：已存在则只 `mkdir -p "$PACMAN_CACHE_DIR"` 后直接 `apply_mods`+`enter_chroot`；不存在才 `check_rootfs_tools`+`build_rootfs`。**`make iso` 不强制 Arch 宿主**，Ubuntu 上装 `squashfs-tools xorriso dosfstools mtools`（EFI 另需 `grub-efi-amd64-bin` 提供 x86_64-efi 模块，缺失则跳过 EFI、BIOS 仍可用）即可。搬运目录时带上 `new_building_os/` 与 `pacman-cache/`，并确认上次 chroot 已正常 `exit`、挂载已卸载。
 - **`isolinux.bin` 的宿主路径因发行版而异**：profile 只带 `syslinux.cfg`、不带 BIOS 引导二进制。Arch 在 `/usr/lib/syslinux/bios/`，Ubuntu 则 `isolinux.bin` 在 `/usr/lib/ISOLINUX/`、`.c32` 模块在 `/usr/lib/syslinux/modules/bios/`。`pack_iso()` 现按 `/usr/lib/syslinux/bios` → `/usr/lib/ISOLINUX` → `/usr/lib/syslinux/modules/bios` → `/usr/share/syslinux` 顺序逐文件查找并复制。**不要改回只查单一 Arch 路径**：`-b syslinux/isolinux.bin` 是无条件参数，找不到会让 xorriso 失败，现在会给出明确报错而不是静默跳过。
+- **离线安装到磁盘**：两个 profile 的 `packages.x86_64` 都预装了 `grub` + `efibootmgr`，所以最终 ISO 的 `airootfs.sfs` 自带 `grub-install` / `grub-mkconfig`，`test/install-iso-to-disk.sh` 无需 `pacman` 联网即可把系统装到磁盘（去掉 archiso hook、重建 initramfs、装 UEFI GRUB）。**不要删这两个包**，否则安装时只能联网现装，且 rootfs 里 `/etc/resolv.conf` 是指向 `/run/systemd/resolve/stub-resolv.conf` 的软链、chroot 里没跑 systemd-resolved，直接 `>` 写 nameserver 会跟随软链写到不存在的目录，导致 `pacman` 报 `Could not resolve host`。ISO 自带的 `BOOTX64.EFI` 是 `grub-mkstandalone` 生成的独立引导镜像，内嵌配置靠 `/boot/<ISO_UUID>.uuid` 标记找 ISO 卷、加载的是 `/arch/boot/x86_64/vmlinuz` + `copytoram` 等 Live 参数，**不能**直接拿来引导装好的 ext4 磁盘系统。
+- **装好的 VDI 在 VirtualBox 里 `BdsDxe: failed to load Boot0001 "UEFI VBOX HARDDISK ..." Not Found`**：根因是 GRUB 没装到固件能自动发现的 fallback 路径。原来 `grub-install --bootloader-id=arch-mini --no-nvram` 只写 `EFI/arch-mini/grubx64.efi`，而 `--no-nvram` 不注册固件启动项；VBox（及多数 UEFI 固件）在无 NVRAM 项时只扫 `EFI/BOOT/BOOTX64.EFI`，找不到即报错。已改为 `grub-install ... --removable`，把引导器装到 `EFI/BOOT/BOOTX64.EFI` 且不碰宿主固件 NVRAM（适合经 nbd 在宿主机制作、再搬进虚拟机的镜像），脚本还会校验该文件确实存在；并补建 `EFI/BOOT/grub.cfg`（`search --file /boot/grub/grub.cfg` + `configfile`），防止只有引导器、没有 EFI 侧配置而掉进 `grub rescue>`。
+
+  **给已装好的旧镜像打补丁（无需重装，已实测可启动）**——在 Ubuntu 宿主上经 nbd 操作：
+
+  ```bash
+  sudo qemu-nbd -c /dev/nbd0 /绝对路径/disk.vdi   # 不带 -N；路径必须是绝对路径
+  lsblk /dev/nbd0                                  # 确认出现 nbd0p1 / nbd0p2
+  sudo mkdir -p /mnt/efi                           # 挂载点必须先建，否则 mount 报「挂载点不存在」
+  sudo mount /dev/nbd0p1 /mnt/efi
+  sudo mkdir -p /mnt/efi/EFI/BOOT
+  sudo cp /mnt/efi/EFI/arch-mini/grubx64.efi /mnt/efi/EFI/BOOT/BOOTX64.EFI
+  # 关键：EFI 分区里通常只有 grubx64.efi、没有 EFI 侧 grub.cfg，必须补，否则进 grub rescue>
+  sudo tee /mnt/efi/EFI/BOOT/grub.cfg >/dev/null <<'EOF'
+  search --no-floppy --file --set=root /boot/grub/grub.cfg
+  set prefix=($root)/boot/grub
+  configfile $prefix/grub.cfg
+  EOF
+  sudo umount /mnt/efi
+  sudo qemu-nbd -d /dev/nbd0
+  ```
+
+  三个次生坑（照抄命令也踩过）：① `mount` 前没有 `/mnt/efi` 目录 → 报「挂载点不存在」，后面 cp/umount 连锁失败；② `qemu-nbd -c` 的路径写成相对路径（如 `mnt/D/temp.vdi`，缺开头 `/`）→ 报 `Failed to blk_new_open ... No such file or directory`，且 Linux 路径大小写敏感，`/mnt/D` 与 `/mnt/d` 不同；③ 只复制 `BOOTX64.EFI` 不够——`grubx64.efi` 内嵌的 prefix 指向 EFI 侧配置，缺 `grub.cfg` 会掉 `grub rescue>`。补配置前先挂根分区确认 `/boot/grub/grub.cfg` 存在（`sudo mount /dev/nbd0p2 /mnt/archroot && ls /mnt/archroot/boot/grub/grub.cfg`）；若不存在说明上次安装没跑完 `grub-mkconfig`，补丁救不回，只能用新版脚本重装。
 
 ## D. ISO 打包与启动
 

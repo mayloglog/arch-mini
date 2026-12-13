@@ -16,3 +16,7 @@ nano
 bash-completion
 sudo
 libnewt
+
+# Offline install-to-disk (see archlinux profile): grub + efibootmgr in rootfs
+grub
+efibootmgr

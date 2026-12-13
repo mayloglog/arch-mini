@@ -48,6 +48,7 @@ ISO 与校验文件在 `dist/`。启动验证，或用 Cubic 打开继续定制�
 - `mkarchiso` 是一次性工具，会自建 rootfs，无法交出可交互的 chroot。为保持与兄弟项目一致的 `make chroot` → `make iso` 语义，`build.sh` 直接用相同的构建块（pacstrap、mkinitcpio、mksquashfs、xorriso）配合 profile 配置完成打包。
 - 本地构建通过 `pacman-cache/` 复用下载包（bind mount 进 chroot，并用临时 pacman.conf 把 `CacheDir` 指向它）；`make clean` 不会删除它。CI 设 `CI=1`，每轮故意使用全新的宿主缓存。
 - 跨宿主构建：只有**新建 rootfs** 需要 Arch 系列宿主（`pacstrap`）。已有 `new_building_os/` 后，`make chroot` 定制与 `make iso` 打包都能在任意 Linux 宿主上完成；`make iso` 只需通用工具（`squashfs-tools`、`xorriso`、`dosfstools`、`mtools`，Ubuntu 另装 `grub-efi-amd64-bin` 才有可选 EFI 引导）。`mkinitcpio` 在 rootfs 内执行，不依赖宿主；BIOS 引导文件会按 Arch / Ubuntu 两种 syslinux 布局自动查找。搬运时带上 `new_building_os/` 与 `pacman-cache/`，并确认上次 chroot 已正常退出。
+- 离线安装到磁盘：两个 profile 的 `packages.x86_64` 都预装 `grub` + `efibootmgr`，最终 ISO 因此可在无网络环境下装到磁盘。`test/install-iso-to-disk.sh` 直接使用 `airootfs.sfs` 里已有的工具（不再 `pacman -Sy`）：去掉 Live 专用的 `archiso` hook、重建 initramfs、装 UEFI GRUB。ISO 自带的 `BOOTX64.EFI` 是面向 Live 介质的 archiso 独立引导镜像，不能直接引导装好的磁盘系统。
 - 本仓库刻意不放 `.gitignore`：不要提交 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`。
 - 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。
 - 在 Live ISO 中临时安装桌面与中文字体、或想固化进 ISO，见 [docs/xfce-installation.zh-CN.md](xfce-installation.zh-CN.md)（含包名、空间、`/usr/bin/X` 缺失等踩坑记录）。

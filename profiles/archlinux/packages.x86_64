@@ -18,3 +18,9 @@ nano
 bash-completion
 sudo
 libnewt
+
+# Offline install-to-disk: ship grub + efibootmgr inside the rootfs so the
+# final ISO can install itself to a disk with no network (no pacman needed).
+# Without these, install-iso-to-disk.sh has to fetch them from the Arch mirror.
+grub
+efibootmgr
