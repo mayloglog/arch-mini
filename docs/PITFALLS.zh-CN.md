@@ -18,6 +18,8 @@
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
 | 中文 locale 不生效 | rootfs | [C](#c-rootfs-构建) |
+| 换系统后 `make chroot` / `make iso` 报 `Missing tool` | 跨宿主 | [C](#c-rootfs-构建) |
+| `isolinux.bin` 找不到、xorriso 失败 | 跨宿主 | [C](#c-rootfs-构建) |
 | 启动卡住、EFI 无法引导 | ISO | [D](#d-iso-打包与启动) |
 | CI 构建失败 | CI | [E](#e-github-actions) |
 | `target not found: whiptail` | 包名 | [F](#f-包名与工具参数坑) |
@@ -60,6 +62,8 @@
 - Live root 密码为空，`pam_unix.so` 必须带 `nullok` 才会接受空密码，否则即使密码正确也 `Login incorrect`。
 - Arch 的中文 locale 由 `glibc` 自带，编辑 `/etc/locale.gen` 打开 `zh_CN.UTF-8 UTF-8` 后 `locale-gen` 即可；**不要**照搬 Fedora 的 `langpacks-zh_CN`（那是 Fedora 包名，Arch 里装不上）。
 - 包缓存（**仅本地构建**）：`KEEP_DOWNLOADED_PKGS=1`（默认）时，`build.sh` 生成临时 pacman.conf 把 `CacheDir` 指向项目 `./pacman-cache/`，并在 chroot 阶段把该目录 bind mount 到 `/var/cache/pacman/pkg`，下载的包跨轮复用；`make clean` 不删它。CI 设 `CI=1`，走原始 `-c` 宿主缓存行为，runner 是临时的所以每轮全新下载。删除 rootfs 前必须先卸载该 bind mount（`build.sh` 与 `clean_all.sh` 的卸载列表都已含此挂载点），否则会破坏本地缓存。
+- **跨宿主构建（Arch 机器建好 rootfs → Ubuntu 机器接着定制并打包 ISO）**：只有"新建 rootfs"才强制 Arch 宿主。`makefile` 的 `bootstrap` 只在 Arch/Manjaro 通过，但 `make chroot` / `make iso` 只依赖 `fix-perms`、不经过 `bootstrap`。工具检查按阶段拆分：`check_config()` 只校验 profile 文件（与宿主无关）；`check_rootfs_tools()` 只检查 `pacstrap`，仅新建 rootfs 时调用（其宿主 keyring/mirrorlist 默认行为是 Arch 专属）；`check_iso_tools()` 检查 `mksquashfs`/`xorriso`/`mkfs.fat`/`mcopy`，打包时调用，这些都是跨发行版通用工具。`mkinitcpio` **不需要宿主安装**——`build_initramfs()` 在 chroot 内调用 rootfs 自带的副本。`build.sh --chroot` 用 `rootfs_ready()`（判断 `$BUILD_ROOT/usr/lib/modules`）分支：已存在则只 `mkdir -p "$PACMAN_CACHE_DIR"` 后直接 `apply_mods`+`enter_chroot`；不存在才 `check_rootfs_tools`+`build_rootfs`。**`make iso` 不强制 Arch 宿主**，Ubuntu 上装 `squashfs-tools xorriso dosfstools mtools`（EFI 另需 `grub-efi-amd64-bin` 提供 x86_64-efi 模块，缺失则跳过 EFI、BIOS 仍可用）即可。搬运目录时带上 `new_building_os/` 与 `pacman-cache/`，并确认上次 chroot 已正常 `exit`、挂载已卸载。
+- **`isolinux.bin` 的宿主路径因发行版而异**：profile 只带 `syslinux.cfg`、不带 BIOS 引导二进制。Arch 在 `/usr/lib/syslinux/bios/`，Ubuntu 则 `isolinux.bin` 在 `/usr/lib/ISOLINUX/`、`.c32` 模块在 `/usr/lib/syslinux/modules/bios/`。`pack_iso()` 现按 `/usr/lib/syslinux/bios` → `/usr/lib/ISOLINUX` → `/usr/lib/syslinux/modules/bios` → `/usr/share/syslinux` 顺序逐文件查找并复制。**不要改回只查单一 Arch 路径**：`-b syslinux/isolinux.bin` 是无条件参数，找不到会让 xorriso 失败，现在会给出明确报错而不是静默跳过。
 
 ## D. ISO 打包与启动
 

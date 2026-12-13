@@ -53,14 +53,50 @@ use_local_cache() {
     [[ "${KEEP_DOWNLOADED_PKGS:-1}" == "1" && "${CI:-0}" != "1" ]]
 }
 
+# Project/profile files are host-independent and required on every stage.
 check_config() {
     [[ -d "$PROFILE_DIR" ]] || { print_error "Missing profile: $PROFILE_DIR"; exit 1; }
     [[ -f "$PKGS_FILE" ]] || { print_error "Missing package list: $PKGS_FILE"; exit 1; }
     [[ -f "$PACMAN_CONF" ]] || { print_error "Missing pacman.conf: $PACMAN_CONF"; exit 1; }
     [[ -f "$PROFILE_DIR/profiledef.sh" ]] || { print_error "Missing profiledef.sh in $PROFILE_DIR"; exit 1; }
-    for tool in pacstrap mkinitcpio mksquashfs xorriso; do
-        command -v "$tool" >/dev/null || { print_error "Missing tool: $tool (run make bootstrap)"; exit 1; }
+}
+
+# Tool checks are split by stage so a rootfs built on one host can be packed
+# on another. Only bootstrapping a NEW rootfs needs Arch-only tools; packing an
+# ISO and entering an existing rootfs use generic cross-distro tools.
+check_rootfs_tools() {
+    # pacstrap's host keyring/mirrorlist defaults are Arch-specific.
+    local tool
+    for tool in pacstrap; do
+        command -v "$tool" >/dev/null || {
+            print_error "Missing tool: $tool (run make bootstrap)"
+            print_error "Creating a new rootfs requires an Arch-family host (Arch Linux / Manjaro)."
+            print_error "If a rootfs already exists on another host, copy new_building_os/"
+            print_error "and pacman-cache/ here and run 'make chroot' to customize it."
+            exit 1
+        }
     done
+}
+
+# ISO packing tools are ordinary Linux packages available on any distro
+# (squashfs-tools / xorriso / dosfstools / mtools). mkinitcpio is NOT needed on
+# the host: build_initramfs() runs it inside the rootfs using that rootfs's own
+# copy. grub-mkstandalone is optional (EFI payload is skipped if absent).
+check_iso_tools() {
+    local tool
+    for tool in mksquashfs xorriso mkfs.fat mcopy; do
+        command -v "$tool" >/dev/null || {
+            print_error "Missing tool: $tool"
+            print_error "Install it with your package manager (Arch: make bootstrap / make"
+            print_error "bootstrap's DEPS; Ubuntu: squashfs-tools xorriso dosfstools mtools)."
+            exit 1
+        }
+    done
+}
+
+# A previously built rootfs can be reused for cross-host customization.
+rootfs_ready() {
+    [[ -d "$BUILD_ROOT/usr/lib/modules" ]]
 }
 
 mount_chroot_fs() {
@@ -354,15 +390,35 @@ pack_iso() {
         done
         xorriso_opts=("${filtered[@]}")
     fi
-    # Copy isolinux.bin if the profile/shipped config needs it.
-    if [[ -d /usr/lib/syslinux/bios ]] && [[ ! -f "$WORK_DIR/iso-root/syslinux/isolinux.bin" ]]; then
-        mkdir -p "$WORK_DIR/iso-root/syslinux"
-        cp /usr/lib/syslinux/bios/isolinux.bin "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
-        cp /usr/lib/syslinux/bios/ldlinux.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
-        cp /usr/lib/syslinux/bios/libcom32.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
-        cp /usr/lib/syslinux/bios/libutil.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
-        cp /usr/lib/syslinux/bios/vesamenu.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
-    fi
+    # BIOS boot files. syslinux lays these out differently across distros:
+    #   Arch:  /usr/lib/syslinux/bios/{isolinux.bin,*.c32}
+    #   Ubuntu: /usr/lib/ISOLINUX/isolinux.bin + /usr/lib/syslinux/modules/bios/*.c32
+    # The profile ships syslinux.cfg but not the binaries, so search both
+    # layouts (plus the common /usr/share/syslinux) for each needed file.
+    local -a sys_dirs=(
+        /usr/lib/syslinux/bios
+        /usr/lib/ISOLINUX
+        /usr/lib/syslinux/modules/bios
+        /usr/share/syslinux
+    )
+    local sys_dest="$WORK_DIR/iso-root/syslinux"
+    local f d
+    for f in isolinux.bin ldlinux.c32 libcom32.c32 libutil.c32 vesamenu.c32; do
+        [[ -f "$sys_dest/$f" ]] && continue
+        for d in "${sys_dirs[@]}"; do
+            if [[ -f "$d/$f" ]]; then
+                mkdir -p "$sys_dest"
+                cp "$d/$f" "$sys_dest/" 2>/dev/null || true
+                break
+            fi
+        done
+    done
+    # -b syslinux/isolinux.bin is unconditional in xorriso_opts, so it must exist.
+    [[ -f "$sys_dest/isolinux.bin" ]] || {
+        print_error "isolinux.bin not found (searched: ${sys_dirs[*]})"
+        print_error "Install syslinux (Arch: syslinux; Ubuntu: syslinux / isolinux)."
+        exit 1
+    }
     # mkinitcpio creates the initramfs via mktemp (mode 0600, owner root), and
     # copy_kernel uses sudo cp, so those payload files stay unreadable to the
     # normal builder user that runs xorriso. Make the whole ISO tree readable
@@ -383,12 +439,24 @@ main() {
 
     case "$STAGE" in
         --chroot)
-            [[ -d "$BUILD_ROOT/usr/lib/modules" ]] || build_rootfs
+            if rootfs_ready; then
+                # Reusing a rootfs built on another host: only generic Linux
+                # tools (sudo/chroot/mount) are needed, so no Arch-only tools
+                # are required here. Create the cache dir if it wasn't copied.
+                mkdir -p "$PACMAN_CACHE_DIR"
+                print_info "Reusing existing rootfs at $BUILD_ROOT (cross-host chroot allowed)"
+            else
+                # No rootfs to reuse: bootstrapping one needs pacstrap and an
+                # Arch-family host, so enforce the tool check here.
+                check_rootfs_tools
+                build_rootfs
+            fi
             apply_mods
             enter_chroot
             print_ok "Chroot session finished. Run 'make iso' to repack."
             ;;
         --iso)
+            check_iso_tools
             [[ -d "$BUILD_ROOT/usr/lib/modules" ]] || { print_error "No rootfs; run make chroot first"; exit 1; }
             prepare_iso_dirs
             build_initramfs
@@ -400,6 +468,8 @@ main() {
             pack_iso
             ;;
         *)
+            check_rootfs_tools
+            check_iso_tools
             build_rootfs
             apply_mods
             prepare_iso_dirs
