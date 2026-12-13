@@ -27,6 +27,14 @@ export TARGET_NAME="${TARGET_NAME:-arch-base}"
 # Human-readable system name shown in the boot menu and ISO metadata.
 export TARGET_BUSINESS_NAME="${TARGET_BUSINESS_NAME:-Arch Linux Base}"
 
+#==========================
+# Live system languages
+#==========================
+# Space-separated UTF-8 locales enabled in the Live rootfs. The first locale
+# becomes /etc/locale.conf LANG (default English). Use `make customize` to
+# select multiple languages; CI passes a single locale via workflow input.
+export LANGUAGES="${LANGUAGES:-en_US.UTF-8}"
+
 # Version string for the generated ISO.
 export TARGET_BUILD_VERSION="${TARGET_BUILD_VERSION:-1.0.0}"
 

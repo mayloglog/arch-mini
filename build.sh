@@ -153,6 +153,9 @@ apply_mods() {
     $SUDO mkdir -p "$BUILD_ROOT/root/mods"
     $SUDO cp -a "$MODS_DIR/." "$BUILD_ROOT/root/mods/"
     $SUDO chmod +x "$BUILD_ROOT/root/mods/install_all_mods.sh"
+    # Pass the selected Live languages into the chroot; mods cannot see host
+    # environment variables, so hand them a small config file instead.
+    printf '%s\n' "${LANGUAGES:-en_US.UTF-8}" | $SUDO tee "$BUILD_ROOT/root/mods/languages.conf" >/dev/null
     mount_chroot_fs
     $SUDO chroot "$BUILD_ROOT" /bin/bash /root/mods/install_all_mods.sh || {
         umount_chroot_fs

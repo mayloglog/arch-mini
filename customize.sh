@@ -30,6 +30,22 @@ comp=$(whiptail --title "arch-mini customize" --menu "SquashFS compression:" 14 
     "gzip" "widest compatibility" \
     "lzo" "fastest, larger" 3>&1 1>&2 2>&3) || exit 0
 
+# Multi-select languages. The first selected locale becomes the Live default.
+langs=$(whiptail --title "arch-mini customize" --checklist \
+    "Select languages to enable in the Live system (SPACE to toggle):" 20 72 10 \
+    "en_US.UTF-8" "English (default)" ON \
+    "zh_CN.UTF-8" "Chinese (Simplified)" OFF \
+    "zh_TW.UTF-8" "Chinese (Traditional)" OFF \
+    "ja_JP.UTF-8" "Japanese" OFF \
+    "ko_KR.UTF-8" "Korean" OFF \
+    "de_DE.UTF-8" "German" OFF \
+    "fr_FR.UTF-8" "French" OFF \
+    "es_ES.UTF-8" "Spanish" OFF \
+    "ru_RU.UTF-8" "Russian" OFF \
+    "pt_BR.UTF-8" "Portuguese (Brazil)" OFF 3>&1 1>&2 2>&3) || exit 0
+langs=$(printf '%s' "$langs" | tr -d '"')
+[[ -n "$langs" ]] || { print_error "Select at least one language"; exit 1; }
+
 [[ "$label" =~ ^[A-Z0-9_]{1,32}$ ]] || { print_error "Invalid ISO label"; exit 1; }
 
 set_val TARGET_DISTRO "$distro"
@@ -38,5 +54,6 @@ set_val TARGET_BUSINESS_NAME "$bname"
 set_val TARGET_BUILD_VERSION "$ver"
 set_val ISO_LABEL "$label"
 set_val SQUASHFS_COMPRESSION "$comp"
+set_val LANGUAGES "$langs"
 judge "Save configuration to args.sh"
-print_info "Profile: $distro | ISO: $name-$ver | compression: $comp"
+print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | languages: $langs"

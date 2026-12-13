@@ -25,7 +25,7 @@ arch-mini 用于构建小巧、可引导的 Arch 系列 Live ISO，作为用户�
 
 ```bash
 make bootstrap          # 检查系统并安装宿主依赖
-make customize          # 可选 TUI：发行版、名称、版本、压缩方式
+make customize          # 可选 TUI：发行版、名称、版本、压缩方式、语言（默认英文，可多选）
 make                    # 完整构建：rootfs → chroot mods → ISO
 ```
 
@@ -49,3 +49,4 @@ ISO 与校验文件在 `dist/`。启动验证，或用 Cubic 打开继续定制�
 - 本地构建通过 `pacman-cache/` 复用下载包（bind mount 进 chroot，并用临时 pacman.conf 把 `CacheDir` 指向它）；`make clean` 不会删除它。CI 设 `CI=1`，每轮故意使用全新的宿主缓存。
 - 本仓库刻意不放 `.gitignore`：不要提交 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`。
 - 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。
+- 在 Live ISO 中临时安装桌面与中文字体、或想固化进 ISO，见 [docs/xfce-installation.zh-CN.md](xfce-installation.zh-CN.md)（含包名、空间、`/usr/bin/X` 缺失等踩坑记录）。

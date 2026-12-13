@@ -13,10 +13,51 @@ on:
       - 'profiles/**'
       - '.github/workflows/build-arch-iso.yml'
   workflow_dispatch:
+    inputs:
+      distro:
+        description: Target distribution used for the rootfs and ISO
+        required: true
+        default: archlinux
+        type: choice
+        options:
+          - archlinux
+          - manjaro
+      compression:
+        description: SquashFS compression
+        required: true
+        default: xz
+        type: choice
+        options:
+          - xz
+          - zstd
+          - gzip
+          - lzo
+      language:
+        description: Default language enabled in the Live system
+        required: true
+        default: en_US.UTF-8
+        type: choice
+        options:
+          - en_US.UTF-8
+          - zh_CN.UTF-8
+          - zh_TW.UTF-8
+          - ja_JP.UTF-8
+          - ko_KR.UTF-8
+          - de_DE.UTF-8
+          - fr_FR.UTF-8
+          - es_ES.UTF-8
+          - ru_RU.UTF-8
+          - pt_BR.UTF-8
 
 concurrency:
   group: arch-mini-build
   cancel-in-progress: false
+
+env:
+  TARGET_DISTRO: ${{ inputs.distro || 'archlinux' }}
+  SQUASHFS_COMPRESSION: ${{ inputs.compression || 'xz' }}
+  LANGUAGES: ${{ inputs.language || 'en_US.UTF-8' }}
+  CI: '1'
 
 jobs:
   build:
@@ -33,9 +74,10 @@ jobs:
         run: |
           docker run --rm --privileged \
             -v "$GITHUB_WORKSPACE:/workspace" \
-            -e TARGET_DISTRO=archlinux \
-            -e SQUASHFS_COMPRESSION=xz \
-            -e CI=1 \
+            -e TARGET_DISTRO="${{ env.TARGET_DISTRO }}" \
+            -e SQUASHFS_COMPRESSION="${{ env.SQUASHFS_COMPRESSION }}" \
+            -e LANGUAGES="${{ env.LANGUAGES }}" \
+            -e CI="${{ env.CI }}" \
             archlinux:base \
             bash -lc '
               set -e

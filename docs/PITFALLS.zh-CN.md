@@ -13,6 +13,7 @@
 | 现象 | 分类 | 章节 |
 |---|---|---|
 | 命名/arch-mini 还是 manjaro-mini | 架构 | [A](#a-命名与架构) |
+| 终端中文豆腐块 / 选择 Live 语言 | 语言 | [A](#a-命名与架构) |
 | mkarchiso 不能两阶段开发 | 架构 | [A](#a-命名与架构) |
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
@@ -36,6 +37,7 @@
 - `mkarchiso` 是一次性工具：它自建 `work/x86_64/airootfs`、从 `packages.<arch>` 安装，无法把 rootfs 交回给用户交互定制，且其 airootfs overlay 不保留权限（强制 644/755 root:root）。因此本项目**不调用 mkarchiso**，而是直接驱动同样的构建块：`pacstrap` → `mkinitcpio` → `mksquashfs` → `xorriso`，同时复用 profile 的 `profiledef.sh` / `grub` / `syslinux` 配置。
 - 两阶段语义与兄弟项目一致：`make chroot`（构建 rootfs + 应用 mods + 交互）→ `make iso`（重建 initramfs + squashfs + ISO）。`make` 一次完成全部。
 - Arch/Manjaro 是滚动发行，不需要 Ubuntu 那种 release codename / suite 输入；本项目没有 `TARGET_UBUNTU_VERSION` 对应项，不需要删除任何 TUI 项。`make customize` 保留 `ISO version`（仅用于产物命名，默认 `1.0.0`）和压缩方式选择。默认压缩为 `xz`（squashfs 与 initramfs 均为 xz），CI 也必须以 `-e SQUASHFS_COMPRESSION=xz` 覆盖，否则 `args.sh` 的默认值会被 CI 环境变量盖掉。
+- **Live 语言可选，默认英文**：`args.sh` 的 `LANGUAGES`（空格分隔的 UTF-8 locale 列表，默认 `en_US.UTF-8`）是唯一来源。`make customize` 用 whiptail `--checklist` 多选，第一个选中的成为 `/etc/locale.conf` 的 `LANG`；`build.sh` 把它写进 `$BUILD_ROOT/root/mods/languages.conf`，`mods/01-base-mod` 据此在 `/etc/locale.gen` 里启用对应 locale 并 `locale-gen`。以前 mod 硬编码 `LANG=zh_CN.UTF-8`，tty1 控制台字体没有汉字字形，pacman 的中文输出全变豆腐块——不要改回硬编码。CI 的 `workflow_dispatch` 有 `language` 下拉项（仿 Fedora 的 `fedora_version`/`compression` 输入），经 `env.LANGUAGES` → `docker run -e LANGUAGES` 传入；push 触发时回退到 `en_US.UTF-8`。
 
 ### profiledef.sh 关键变量（据官方 README.profile.rst）
 

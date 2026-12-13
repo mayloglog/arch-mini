@@ -8,7 +8,7 @@ The repository name is **arch-mini**, not manjaro-mini: `archiso` is the upstrea
 
 ## Project structure
 
-- `args.sh` — single source of truth for identity, distro, cache and compression settings.
+- `args.sh` — single source of truth for identity, distro, cache, compression and Live language settings.
 - `shared.sh` — colors, `judge`, TUI palette and shared helpers.
 - `makefile` — command semantics: `bootstrap`, `chroot`, `iso`, `clean`, `customize`, `menuconfig`.
 - `build.sh` — stage orchestration for rootfs and ISO.
@@ -25,7 +25,7 @@ Run on an Arch Linux or Manjaro host, as a normal user (sudo is used internally)
 
 ```bash
 make bootstrap          # check OS and install host dependencies
-make customize          # optional TUI: distro, name, version, compression
+make customize          # optional TUI: distro, name, version, compression, languages
 make                    # full build: rootfs -> chroot mods -> ISO
 ```
 

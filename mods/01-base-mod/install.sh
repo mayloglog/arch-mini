@@ -37,10 +37,23 @@ for pam in /etc/pam.d/system-auth /etc/pam.d/login; do
 done
 judge "Configure passwordless root login"
 
-# 3. Locale:简体中文
-if grep -q '^#zh_CN.UTF-8 UTF-8' /etc/locale.gen 2>/dev/null; then
-    sed -i 's/^#zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' /etc/locale.gen
-    locale-gen >/dev/null 2>&1 || true
+# 3. Live languages. build.sh writes the selected list to
+#    /root/mods/languages.conf; default to English when absent. The first
+#    locale in the list becomes the default LANG.
+live_locales="en_US.UTF-8"
+if [[ -r /root/mods/languages.conf ]]; then
+    read -r live_locales < /root/mods/languages.conf || true
 fi
-printf 'LANG=zh_CN.UTF-8\n' > /etc/locale.conf
-judge "Set Chinese as default locale"
+[[ -n "$live_locales" ]] || live_locales="en_US.UTF-8"
+for loc in $live_locales; do
+    esc_loc=$(printf '%s' "$loc" | sed 's/\./\\./g')
+    if grep -q "^#[[:space:]]*${esc_loc}" /etc/locale.gen 2>/dev/null; then
+        sed -i "s|^#[[:space:]]*${esc_loc}|${loc}|" /etc/locale.gen
+    elif ! grep -q "^[[:space:]]*${esc_loc}" /etc/locale.gen 2>/dev/null; then
+        printf '%s UTF-8\n' "$loc" >> /etc/locale.gen
+    fi
+done
+locale-gen >/dev/null 2>&1 || true
+default_locale="${live_locales%% *}"
+printf 'LANG=%s\n' "$default_locale" > /etc/locale.conf
+judge "Enable Live languages ($live_locales)"
