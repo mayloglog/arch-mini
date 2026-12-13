@@ -51,7 +51,7 @@
 - `pacstrap --root` 不运行 systemd presets，需显式 `systemctl enable`（`mods/01-base-mod` 启用 `getty@tty1`、`serial-getty@ttyS0`、`systemd-networkd`）。否则 ISO 到 `graphical.target` 但没有登录提示，看起来像死机。
 - Live root 密码为空，`pam_unix.so` 必须带 `nullok` 才会接受空密码，否则即使密码正确也 `Login incorrect`。
 - Arch 的中文 locale 由 `glibc` 自带，编辑 `/etc/locale.gen` 打开 `zh_CN.UTF-8 UTF-8` 后 `locale-gen` 即可；**不要**照搬 Fedora 的 `langpacks-zh_CN`（那是 Fedora 包名，Arch 里装不上）。
-- 包缓存：宿主 `pacman-cache/` bind mount 进 chroot 的 `/var/cache/pacman/pkg`，下载直达缓存；删除 rootfs 前必须先卸载挂载，否则会破坏宿主缓存。
+- 包缓存（**仅本地构建**）：`KEEP_DOWNLOADED_PKGS=1`（默认）时，`build.sh` 生成临时 pacman.conf 把 `CacheDir` 指向项目 `./pacman-cache/`，并在 chroot 阶段把该目录 bind mount 到 `/var/cache/pacman/pkg`，下载的包跨轮复用；`make clean` 不删它。CI 设 `CI=1`，走原始 `-c` 宿主缓存行为，runner 是临时的所以每轮全新下载。删除 rootfs 前必须先卸载该 bind mount（`build.sh` 与 `clean_all.sh` 的卸载列表都已含此挂载点），否则会破坏本地缓存。
 
 ## D. ISO 打包与启动
 
@@ -74,10 +74,9 @@
 以下均为实测/CI 报错后核对官方文档确认的，改回错误写法会让构建再次失败：
 
 - **`whiptail` 不是 Arch 包名**：Arch 官方仓库没有名为 `whiptail` 的包，`whiptail` 命令由 `libnewt` 提供（`usr/bin/whiptail`）。宿主依赖（`makefile` 的 `DEPS`、CI 容器初始化）和 ISO 包列表（`packages.<arch>`）都必须写 `libnewt`；脚本里的命令调用和 `command -v whiptail` 保持不变。
-- **`pacstrap` 没有 `-d` 参数**：官方手册里只有 `-C`（指定 pacman.conf）、`-c`（用宿主缓存）、`-K`（初始化目标 keyring）、`-G`/`-M`（不复制宿主 keyring/mirrorlist）等。误用 `-d` 会直接报错。本项目用 `-C "$PACMAN_CONF" -c "$BUILD_ROOT"`，并保持默认行为把宿主 keyring/mirrorlist 复制进目标（profile 的 pacman.conf 用 `Include=/etc/pacman.d/mirrorlist`）。
+- **`pacstrap` 没有 `-d` 参数**：官方手册里只有 `-C`（指定 pacman.conf）、`-c`（用宿主缓存）、`-K`（初始化目标 keyring）、`-G`/`-M`（不复制宿主 keyring/mirrorlist）等。误用 `-d` 会直接报错。本项目本地构建用 `-C <临时 conf> "$BUILD_ROOT"`（该 conf 把 `CacheDir` 改为 `./pacman-cache/`，**不加 `-c`**，否则会强制走宿主缓存、绕过项目缓存）；CI 设 `CI=1` 时仍用 `-C "$PACMAN_CONF" -c "$BUILD_ROOT"`。两种模式都保持默认行为把宿主 keyring/mirrorlist 复制进目标（profile 的 pacman.conf 用 `Include=/etc/pacman.d/mirrorlist`）。
 - **mkinitcpio preset 格式**：`/etc/mkinitcpio.d/archiso.preset` 必须用 `PRESETS=('default')` + `ALL_config` + `ALL_kver` + `default_image`。写成 `PRESET_CONFIG` / `PRESET_IMAGE` 这类变量名 `mkinitcpio -p archiso` 不认，不会生成 initramfs。`archiso` hook 由 `mkinitcpio-archiso` 包提供（官方 issue #30 要求与 mkinitcpio 一并列入包清单）。
-- **EFI Eltorito 镜像的 FAT 格式**：`mtools` 不能凭空写入不存在的镜像，本项目先 `truncate -s 16M`，再 `mformat -i "$efi_img" ::`（不写 `-F`，让 mtools 自动选 FAT16），然后 `mcopy -i ... -s EFI ::`。`-F` 是强制 FAT32；8-16 MiB 的 FAT32 卷剩余空间/FAT 结构不足，`mcopy` 会报 `Disk full`（不是宿主磁盘满）。UEFI Eltorito 支持 FAT16，实测能启动。
-  - **官方 archiso 做法不同**（本地克隆 `archiso/archiso/mkarchiso` 的 `_make_efibootimg()`）：用 `du -bcs` 按实际文件动态算大小、额外加 8 MiB 余量，再用 `mkfs.fat -C -n ARCHISO_EFI` 创建（≥36 MiB 时加 `-F 32`）。官方注释明确 `mformat` 生成的镜像在部分固件上有兼容问题。本项目为简化用 mformat + FAT16；若某些机器不认引导，应改回官方的 `mkfs.fat` + 动态大小方案（需宿主装 `dosfstools`）。
+- **EFI Eltorito 镜像必须按 payload 动态算大小 + `mkfs.fat`**：`grub-mkstandalone` 会把 `grub.cfg` 和模块嵌入 `BOOTX64.EFI`，体积会随配置增长。固定 `truncate -s 8M/16M` + `mformat` + `mcopy` 在 CI 上仍报过 `Disk full`（不是宿主磁盘满），所以已废弃。现按官方 archiso `_make_efibootimg()` 做法：`du -bcs` 按实际文件算字节、加 8 MiB 余量、向上取整到 MiB，用 `mkfs.fat -C -n ARCHISO_EFI <img> <KiB>` 创建（≥36 MiB 才加 `-F 32`），再 `mcopy -s EFI ::`。宿主依赖 `dosfstools` 提供 `mkfs.fat`（`makefile` 的 `DEPS` 与 CI 容器初始化都已含）。官方注释也说明 `mformat` 镜像在部分固件有兼容问题，不要回退到 mformat。
 - **`profiledef.sh` 关联数组必须显式 `declare -A`**：`file_permissions=(["/etc/shadow"]="0:0:400")` 在 `mkarchiso` 里能跑，是因为它 source 前已 `declare -A`；本项目 `build.sh` 的 `read_profiledef()` 直接 source，不声明就会把字符串 key 当算术下标，报 `arithmetic syntax error: operand expected`。两个 profile 都写成 `declare -A file_permissions=(...)`。
 - **`pacman.conf` 必须有 `Architecture = auto`**：用 `-C` 指定自定义 pacman.conf 时，宿主 `/etc/pacman.d/mirrorlist` 里的 `$arch` 无法解析，报 `mirror ... contains the '$arch' variable, but no 'Architecture' is defined`。两个 profile 的 `[options]` 都要加这一行。
 - **构建日志要落成文件才能随 artifact 上传**：CI 构建步骤用 `... 2>&1 | tee build.log`，上传步骤（`if: always()`）的 `path` 包含 `build.log`。GitHub Actions 的 bash 带 `-o pipefail`，`tee` 返回 0 不会掩盖 `docker run` 的失败。否则失败时 artifact 里既无 ISO 也无日志，只能点进 step 看原始输出。

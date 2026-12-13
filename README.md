@@ -46,6 +46,6 @@ The base ISO has an empty `root` password: at the `login:` prompt type `root` an
 ## Notes
 
 - `mkarchiso` is a one-shot tool that builds its own rootfs and cannot hand back a customizable chroot. To preserve the `make chroot` → `make iso` semantics shared with the sibling projects, `build.sh` drives the same building blocks directly (pacstrap, mkinitcpio, mksquashfs, xorriso) using the profile's configs.
-- The package cache is kept in `pacman-cache/` and bind-mounted into the chroot; `make clean` never deletes it.
+- Local builds reuse downloads via `pacman-cache/` (bind-mounted into the chroot, with a temporary pacman.conf pointing `CacheDir` at it); `make clean` never deletes it. CI sets `CI=1` and deliberately uses a fresh host cache each run.
 - There is intentionally no `.gitignore`: do not commit `new_building_os/`, `work/`, `dist/` or `pacman-cache/`.
 - See [docs/PITFALLS.zh-CN.md](docs/PITFALLS.zh-CN.md) before making changes, especially if you are an AI collaborator joining from another machine.

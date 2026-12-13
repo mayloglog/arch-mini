@@ -40,8 +40,11 @@ export ISO_LABEL="${ISO_LABEL:-ARCH_MINI}"
 #==========================
 # Downloaded package cache
 #==========================
-# Set to 1 to keep downloaded .pacman packages between builds. The host cache
-# is bind-mounted into the chroot so downloads land there directly.
+# Set to 1 to keep downloaded .pacman packages between builds. LOCAL BUILDS
+# ONLY: ./pacman-cache is bind-mounted into the chroot and pacstrap uses a
+# temporary pacman.conf pointing CacheDir at it, so downloads land there
+# directly. CI sets CI=1 and keeps the original host-cache behaviour (fresh
+# cache on every runner).
 export KEEP_DOWNLOADED_PKGS="${KEEP_DOWNLOADED_PKGS:-1}"
 export PACMAN_CACHE_DIR="$SCRIPT_DIR/pacman-cache"
 

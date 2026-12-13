@@ -34,6 +34,13 @@ need_sudo() {
     fi
 }
 
+# Local builds reuse downloaded packages from ./pacman-cache. CI sets CI=1 and
+# intentionally starts with a fresh cache on every runner, so it keeps the
+# original host-cache behaviour.
+use_local_cache() {
+    [[ "${KEEP_DOWNLOADED_PKGS:-1}" == "1" && "${CI:-0}" != "1" ]]
+}
+
 check_config() {
     [[ -d "$PROFILE_DIR" ]] || { print_error "Missing profile: $PROFILE_DIR"; exit 1; }
     [[ -f "$PKGS_FILE" ]] || { print_error "Missing package list: $PKGS_FILE"; exit 1; }
@@ -50,12 +57,20 @@ mount_chroot_fs() {
     mountpoint -q "$BUILD_ROOT/dev" || $SUDO mount -B /dev "$BUILD_ROOT/dev"
     mountpoint -q "$BUILD_ROOT/run" || $SUDO mount -B /run "$BUILD_ROOT/run"
     mountpoint -q "$BUILD_ROOT/dev/pts" || $SUDO mount -t devpts devpts "$BUILD_ROOT/dev/pts" 2>/dev/null || true
+    # Local only: downloads from in-chroot pacman land in ./pacman-cache.
+    if use_local_cache; then
+        $SUDO mkdir -p "$PACMAN_CACHE_DIR" "$BUILD_ROOT/var/cache/pacman/pkg"
+        mountpoint -q "$BUILD_ROOT/var/cache/pacman/pkg" || \
+            $SUDO mount -B "$PACMAN_CACHE_DIR" "$BUILD_ROOT/var/cache/pacman/pkg"
+    fi
     judge "Mount chroot filesystems"
 }
 
 umount_chroot_fs() {
     local mp
-    for mp in "$BUILD_ROOT/dev/pts" "$BUILD_ROOT/dev" "$BUILD_ROOT/run" \
+    # Unmount the cache bind before the rest; never delete the rootfs with it live.
+    for mp in "$BUILD_ROOT/var/cache/pacman/pkg" \
+              "$BUILD_ROOT/dev/pts" "$BUILD_ROOT/dev" "$BUILD_ROOT/run" \
               "$BUILD_ROOT/sys" "$BUILD_ROOT/proc" "$BUILD_ROOT/etc/resolv.conf"; do
         mountpoint -q "$mp" 2>/dev/null && $SUDO umount -lf "$mp" 2>/dev/null || true
     done
@@ -82,10 +97,26 @@ build_rootfs() {
     mkdir -p "$PACMAN_CACHE_DIR"
     $SUDO mkdir -p "$BUILD_ROOT"
 
-    # pacstrap has no -d flag; -c uses the host package cache. Default
-    # behaviour copies the host keyring and mirrorlist into the target, which
-    # is what our pacman.conf's Include=/etc/pacman.d/mirrorlist needs.
-    $SUDO pacstrap -C "$PACMAN_CONF" -c "$BUILD_ROOT" \
+    # pacstrap has no -d flag. Default behaviour copies the host keyring and
+    # mirrorlist into the target, which is what our pacman.conf's
+    # Include=/etc/pacman.d/mirrorlist needs.
+    #
+    # The -c flag means "use the host package cache"; keeping it would bypass
+    # our ./pacman-cache. For local builds, generate a temporary pacman.conf
+    # with CacheDir pointed at the project cache so downloads are reused.
+    # CI (CI=1) keeps the original -c host-cache behaviour.
+    local conf_for_pacstrap="$PACMAN_CONF"
+    local -a pacstrap_opts=(-C "$PACMAN_CONF")
+    if use_local_cache; then
+        conf_for_pacstrap="$WORK_DIR/pacman-local.conf"
+        mkdir -p "$WORK_DIR"
+        sed "s|^[[:space:]]*CacheDir[[:space:]]*=.*|CacheDir = $PACMAN_CACHE_DIR|" \
+            "$PACMAN_CONF" > "$conf_for_pacstrap"
+        pacstrap_opts=(-C "$conf_for_pacstrap")
+    else
+        pacstrap_opts+=(-c)
+    fi
+    $SUDO pacstrap "${pacstrap_opts[@]}" "$BUILD_ROOT" \
         $(grep -vE '^[[:space:]]*(#|$)' "$PKGS_FILE") || {
             print_error "pacstrap failed"; exit 1;
         }
@@ -244,13 +275,22 @@ pack_iso() {
     if [[ -f "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" ]]; then
         mkdir -p "$WORK_DIR/efi-tmp/EFI/BOOT"
         cp "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" "$WORK_DIR/efi-tmp/EFI/BOOT/BOOTX64.EFI"
-        # mtools cannot create a new image from nothing; seed it with a
-        # sparse file and format before copying files in. Do NOT force FAT32
-        # here: an 8-16 MiB FAT32 volume leaves too little usable space and
-        # mcopy reports "Disk full". Let mformat pick FAT16 (UEFI supports it).
-        truncate -s 16M "$efi_img"
-        $SUDO mformat -i "$efi_img" :: || { print_error "mformat failed"; exit 1; }
-        $SUDO mcopy -i "$efi_img" -s "$WORK_DIR/efi-tmp/EFI" :: || {
+        # Follow archiso's _make_efibootimg(): size the FAT image from the
+        # actual payload plus 8 MiB slack, and create it with mkfs.fat.
+        # mformat on a fixed 8/16 MiB image still hit "Disk full" in CI when
+        # the embedded BOOTX64.EFI grew; a fixed size is not reliable.
+        local efi_payload="$WORK_DIR/efi-tmp/EFI"
+        local imgsize_kib
+        imgsize_kib="$(du -bcs -- "$efi_payload" 2>/dev/null \
+            | awk 'function ceil(x){return int(x)+(x>int(x))}
+                   function kb(x){return x/1024}
+                   END {print ceil((kb($1)+8192)/1024)*1024}')"
+        local -a fat_opts=(-C -n ARCHISO_EFI)
+        (( imgsize_kib >= 36864 )) && fat_opts+=(-F 32)
+        $SUDO mkfs.fat "${fat_opts[@]}" "$efi_img" "$imgsize_kib" >/dev/null || {
+            print_error "mkfs.fat failed"; exit 1;
+        }
+        $SUDO mcopy -i "$efi_img" -s "$efi_payload" :: || {
             print_error "mcopy EFI payload failed"; exit 1;
         }
         judge "Build EFI Eltorito image"

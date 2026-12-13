@@ -46,6 +46,6 @@ ISO 与校验文件在 `dist/`。启动验证，或用 Cubic 打开继续定制�
 ## 注意事项
 
 - `mkarchiso` 是一次性工具，会自建 rootfs，无法交出可交互的 chroot。为保持与兄弟项目一致的 `make chroot` → `make iso` 语义，`build.sh` 直接用相同的构建块（pacstrap、mkinitcpio、mksquashfs、xorriso）配合 profile 配置完成打包。
-- 软件包缓存保存在 `pacman-cache/` 并 bind mount 进 chroot；`make clean` 不会删除它。
+- 本地构建通过 `pacman-cache/` 复用下载包（bind mount 进 chroot，并用临时 pacman.conf 把 `CacheDir` 指向它）；`make clean` 不会删除它。CI 设 `CI=1`，每轮故意使用全新的宿主缓存。
 - 本仓库刻意不放 `.gitignore`：不要提交 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`。
 - 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。
