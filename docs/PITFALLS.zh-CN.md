@@ -28,6 +28,7 @@
 | GRUB `vmlinuz not found` / `load the kernel first` | 路径/root | [D](#d-iso-打包与启动) |
 | `device '/dev/disk/by-label/...' not found` / 落入 `[rootfs ~]#` | 卷定位 | [D](#d-iso-打包与启动) |
 | `lsblk` 无输出、`/dev/sr*` / `/dev/sd*` 不存在 | initramfs | [D](#d-iso-打包与启动) |
+| 开机无 IP、需手动配网络 | 网络 | [D](#d-iso-打包与启动) |
 
 ## A. 命名与架构
 
@@ -67,6 +68,7 @@
 - **内核参数用 `archisosearchuuid`，不用 `archisolabel`**：新版 mkinitcpio-archiso 下，救援 shell 里 `/dev/disk/by-label/` 目录可能根本不存在、`blkid` 也不在，导致 `archisolabel=ARCH_MINI` 找不到卷，卡在 `device '/dev/disk/by-label/ARCH_MINI' not found` 并落入 `[rootfs ~]#` 救援 shell（`hostname: not found`）。官方已改用 `archisosearchuuid=<uuid>` + ISO 上的 `/boot/<uuid>.uuid` 标记文件。本项目：`render_bootloader()` 替换模板的 `%ARCHISO_UUID%`，两个 profile 的 grub/syslinux 内核行都写 `archisosearchuuid=%ARCHISO_UUID%`，EFI stub 用同一个 `$ISO_UUID` 生成标记文件——三处必须一致。BIOS/syslinux 同样受益。
   - **关键：UUID 必须等于 ISO 的实际 fs-uuid，否则仍失败**。曾改用 `date`（本地时区）生成 UUID，结果内核等 `/dev/disk/by-uuid/2026-12-13-07-07-02-00` 却报 `Device not found`，因为 xorriso 按当前 UTC 时间给卷打 uuid，两者对不上。ISO 9660 的 fs-uuid 来自卷创建时间，`libisofs`/xorriso 在环境变量 `SOURCE_DATE_EPOCH` 存在时用它。现按官方：`build.sh` 设 `SOURCE_DATE_EPOCH`（默认当前 epoch）并 `export`，`ISO_UUID` 用 `TZ=UTC printf '%(%F-%H-%M-%S-00)T' "$SOURCE_DATE_EPOCH"` 从**同一 epoch** 派生（格式与官方 mkarchiso 第 1753 行一致）。**不要**用本地 `date` 或独立 `uuidgen` 生成这个值；手动指定 `ISO_UUID` 覆盖时也要保证与卷时间一致。
 - **initramfs 必须显式包含存储/光驱驱动**：构建在 Docker 容器里进行，`autodetect` 只能看到构建宿主的设备，无法为 VBox/QEMU 的虚拟光驱挑模块。现场证据：救援 shell 里 `lsblk` 无输出、`/dev/sr*` 与 `/dev/sd*` 都不存在，`mount -r /dev/sr0 /m` 报 `can't find in /etc/fstab`；于是 archiso hook 先等 `by-uuid` 10 秒失败，再因没有任何 rom/part 候选设备而跳过 `/boot/<uuid>.uuid` 标记文件搜索，最终落入 `[rootfs ~]#`。两个 profile 的 `airootfs/etc/mkinitcpio.conf` 现显式列出 `sr_mod cdrom sd_mod libata ahci ata_piix ata_generic mptspi mptsas usb_storage uas xhci_hcd ehci_hcd ohci_hcd uhci_hcd virtio_blk virtio_pci virtio_scsi nvme`；不要删回 `MODULES=()`。
+- **Live 网络自动配置**：只 `systemctl enable systemd-networkd.service` 不够——没有 `.network` 文件它不会分配地址。现由 `mods/01-base-mod/install.sh` 写 `/etc/systemd/network/20-wired.network`（`Name=en* eth*`、`DHCP=yes`、`IPv6AcceptRA=yes`）并 enable `systemd-resolved.service`；`build.sh` 的 `cleanup_before_export()` 把 `/etc/resolv.conf` 固定为指向 `/run/systemd/resolve/stub-resolv.conf` 的软链，不再留下坏链。这样 VBox NAT 下开机即自动拿到 IP 和 DNS，不用手动 `ip addr add` / `echo nameserver`。`dhcpcd` 包虽在清单里，但这套流程用的是 networkd 内置 DHCP 客户端，不依赖 `dhcpcd` 可执行文件。
 - GRUB/syslinux 配置由 profile 提供（缺省回退到 `/usr/share/archiso/configs/releng/`），`%*` 模板变量由 `profiledef.sh` 替换；EFI 用 `grub-mkstandalone` 生成内嵌配置的 `BOOTX64.EFI`。
 - xorriso 生成 BIOS + EFI 双引导混合 ISO 并设置 `-isohybrid-gpt-basdat`；修改引导参数时两个配置都要改。
 

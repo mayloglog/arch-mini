@@ -200,7 +200,9 @@ build_initramfs() {
 cleanup_before_export() {
     # Remove builder-only state that must not be shipped in the Live payload.
     $SUDO rm -rf "$BUILD_ROOT/root/mods" 2>/dev/null || true
-    $SUDO rm -f "$BUILD_ROOT/etc/resolv.conf" 2>/dev/null || true
+    # Do NOT leave a dangling resolv.conf symlink: systemd-resolved writes
+    # /run/systemd/resolve/stub-resolv.conf at boot, so point at it here.
+    $SUDO ln -sfn /run/systemd/resolve/stub-resolv.conf "$BUILD_ROOT/etc/resolv.conf" 2>/dev/null || true
     print_ok "Clean builder-only files"
 }
 

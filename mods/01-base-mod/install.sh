@@ -8,9 +8,24 @@ judge() { if [[ $? -eq 0 ]]; then print_ok "$1"; else echo "[FAILED] $1" >&2; ex
 
 # 1. pacstrap --root does not run systemd presets; enable essential units.
 systemctl enable systemd-networkd.service >/dev/null 2>&1 || true
+systemctl enable systemd-resolved.service >/dev/null 2>&1 || true
 systemctl enable getty@tty1.service >/dev/null 2>&1 || true
 systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
 judge "Enable network and getty units"
+
+# 1b. Automatic wired DHCP. Without a .network file, systemd-networkd starts
+#     but assigns no address, forcing manual `ip addr` / `dhcpcd` in the Live
+#     shell. DHCP=yes uses networkd's built-in client, no extra package needed.
+mkdir -p /etc/systemd/network
+cat > /etc/systemd/network/20-wired.network <<'EOF'
+[Match]
+Name=en* eth*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+EOF
+judge "Configure automatic wired DHCP"
 
 # 2. Live root password. Empty password so users can log in on the console.
 #    pam_unix needs nullok for an empty password to be accepted.
