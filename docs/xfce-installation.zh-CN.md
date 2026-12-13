@@ -133,7 +133,94 @@ xinit: server error
 | `sudo: not found` | 已是 root，Arch 基础 ISO 无 sudo | 直接执行命令 |
 | 重启后桌面/字体消失 | Live 会话特性 | 固化进 ISO |
 
-## 6. 固化进 ISO（可选）
+## 6. 在已装好的磁盘系统里切换为中文
+
+前面几节针对 Live ISO（临时会话，重启丢失）。如果是用 `test/install-iso-to-disk.sh` 把系统装到磁盘后想让界面和程序输出中文，按下面做——结果持久保存，重启不丢。
+
+> 前提：已能启动进磁盘系统、联网正常；以 root 执行（普通用户给命令加 `sudo`，包清单里含 `sudo`）。
+
+### 6.1 启用中文 locale
+
+Arch 的中文 locale 由 `glibc` 自带，**没有** Fedora 的 `langpacks-zh_CN` 可装，也不用装什么"语言包"——只要打开并生成：
+
+```
+sed -i 's/^#zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' /etc/locale.gen
+locale-gen
+echo 'LANG=zh_CN.UTF-8' > /etc/locale.conf
+```
+
+重新登录（或重启）生效，之后 pacman、命令行程序的输出变成中文。
+
+### 6.2 装中文字体（图形界面）
+
+中文 locale 只负责"程序输出中文"，**界面 / 网页里的汉字能否显示取决于字体**。轻量方案：
+
+```
+pacman -S wqy-zenhei fontconfig
+fc-cache -fv
+```
+
+完整方案（体积大）：`pacman -S noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu`。
+
+### 6.3 注意：tty 控制台的方框修不了
+
+Linux 文字终端（tty1）的控制台字体不含中文字形，装 `noto-fonts-cjk` 也只管图形界面。想让 tty 输出英文，临时 `export LANG=C.UTF-8`；想把系统整体改回英文，把 `/etc/locale.conf` 的 `LANG` 改回 `en_US.UTF-8`（图形界面只要字体还在，仍可显示中文）。这与坑 5 是同一回事。
+
+### 6.4 验证
+
+```
+locale                  # LANG=zh_CN.UTF-8
+locale -a | grep zh_CN  # 有 zh_CN.utf8
+fc-list :lang=zh        # 有中文字体输出
+```
+
+重新登录后 pacman 输出中文、图形界面中文正常显示即可。
+
+## 7. 开机直接进 XFCE 桌面（已装好的磁盘系统）
+
+用显示管理器（LightDM）启动桌面，开机后进入图形登录界面，登录后即 XFCE：
+
+```
+pacman -S lightdm lightdm-gtk-greeter
+systemctl enable lightdm.service
+systemctl set-default graphical.target
+```
+
+- 适用对象是**已装到磁盘的系统**（如 `test/install-iso-to-disk.sh` 装出来的 VDI）；在 Live ISO 里执行重启后会丢失，属正常现象。
+- 这套是标准做法，有登录界面、支持多用户切换；`set-default graphical.target` 必须执行，否则开机仍停在 tty。
+- 需要免密自动登录时，再编辑 `/etc/lightdm/lightdm.conf` 的 `[Seat:*]` 段加 `autologin-user=<用户名>` 与 `autologin-user-timeout=0`。
+
+### 7.1 LightDM 报 `enabled` 却起不来（精简 rootfs 必踩）
+
+> **新 ISO 已内置修复**：`mods/01-base-mod/install.sh` 在构建 rootfs 时幂等预建 lightdm 用户和下面三个目录，因此从新 ISO 装出的系统，无论 lightdm 是构建时装还是你在 `make chroot` 里手动 `pacman -S lightdm` 装，都不会再踩这个坑。本节下面的命令是给**旧 ISO 装出、或已经在手动 chroot 阶段踩了坑的系统**补救用的。
+
+现象：`systemctl enable lightdm.service` 成功、`graphical.target` 也设了，但开机只到 tty，`systemctl status lightdm` 显示 `status=1/FAILURE`，systemd 重试 5 次后 `start-limit-hit`。
+
+根因分层（按排查顺序，都是同一件事的不同表现）：
+
+1. **三个运行时目录不存在（真正的根因）**：`pacstrap` 构建 rootfs 时**不执行 systemd 的 tmpfiles.d**，而 Arch 的 `lightdm` 包正是靠 `/usr/lib/tmpfiles.d/lightdm.conf` 在开机时创建以下三个目录。缺任意一个都会让 greeter 启动失败：
+
+   ```bash
+   install -d -o lightdm -g lightdm -m 0700 /var/lib/lightdm        # lightdm 用户的 HOME，缺它报 Error writing X authority: /var/lib/lightdm/.Xauthority: No such file or directory
+   install -d -o lightdm -g lightdm -m 0755 /var/lib/lightdm-data    # 用户数据目录，缺它报 Could not create/enumerate user data directory
+   install -d -o lightdm -g lightdm -m 0755 /var/cache/lightdm       # 缓存目录
+   ```
+
+   其中 `/var/lib/lightdm`（HOME）最容易漏——只看 `journalctl -u lightdm.service` 是看不出这个原因的，因为 greeter 真正的报错在 `/var/log/lightdm/seat0-greeter.log`。建完执行 `systemctl reset-failed lightdm.service && systemctl restart lightdm.service`。
+
+2. **`NoSuchSession: No session 'cN' known` 是连带噪音**：greeter 因上面的原因秒退，会话还没注册进 logind 就没了，不用去改 PAM 或 logind。`system-login` 里已有 `-session optional pam_systemd.so`（Arch 默认），不需要往 `/etc/pam.d/lightdm` 追加。
+
+3. **确认 greeter 真正原因的正确姿势**（`journalctl -u` 只看得到主进程）：
+
+   ```bash
+   tail -20 /var/log/lightdm/seat0-greeter.log
+   systemctl stop lightdm.service
+   timeout 10 lightdm --debug          # 前台调试，直接打印 greeter 失败点
+   ```
+
+成功标志：`systemctl is-active lightdm.service` 稳定为 `active`，greeter 日志出现 `Starting lightdm-gtk-greeter`，按 `Alt+F1` 回到 tty1 可见登录界面。`Gtk-WARNING: Drawing a gadget with negative dimensions` 是无害的界面警告，可忽略。
+
+## 8. 固化进 ISO（可选）
 
 在 `profiles/archlinux/packages.x86_64`（Manjaro 则用对应 profile 的包清单）里加入：
 
@@ -149,7 +236,7 @@ fontconfig
 
 注意体积：XFCE + X server 会让 ISO 明显变大；若追求精简，优先 `wqy-zenhei` 而非 Noto CJK。语言默认由 `make customize` 的选择决定（默认英文）。
 
-## 7. 验证清单
+## 9. 验证清单
 
 - [ ] `ping -c 3 archlinux.org` 通
 - [ ] `df -h /` 余量足够

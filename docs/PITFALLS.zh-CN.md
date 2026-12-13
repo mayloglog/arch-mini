@@ -17,6 +17,7 @@
 | mkarchiso 不能两阶段开发 | 架构 | [A](#a-命名与架构) |
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
+| 手动装 lightdm 后服务秒退、`start-limit-hit`、无 greeter | rootfs | [C](#c-rootfs-构建) |
 | 中文 locale 不生效 | rootfs | [C](#c-rootfs-构建) |
 | 换系统后 `make chroot` / `make iso` 报 `Missing tool` | 跨宿主 | [C](#c-rootfs-构建) |
 | ISO 离线装磁盘时 `pacman` 解析不到镜像 / 缺 `grub-install` | 离线安装 | [C](#c-rootfs-构建) |
@@ -42,7 +43,7 @@
 - `mkarchiso` 是一次性工具：它自建 `work/x86_64/airootfs`、从 `packages.<arch>` 安装，无法把 rootfs 交回给用户交互定制，且其 airootfs overlay 不保留权限（强制 644/755 root:root）。因此本项目**不调用 mkarchiso**，而是直接驱动同样的构建块：`pacstrap` → `mkinitcpio` → `mksquashfs` → `xorriso`，同时复用 profile 的 `profiledef.sh` / `grub` / `syslinux` 配置。
 - 两阶段语义与兄弟项目一致：`make chroot`（构建 rootfs + 应用 mods + 交互）→ `make iso`（重建 initramfs + squashfs + ISO）。`make` 一次完成全部。
 - Arch/Manjaro 是滚动发行，不需要 Ubuntu 那种 release codename / suite 输入；本项目没有 `TARGET_UBUNTU_VERSION` 对应项，不需要删除任何 TUI 项。`make customize` 保留 `ISO version`（仅用于产物命名，默认 `1.0.0`）和压缩方式选择。默认压缩为 `xz`（squashfs 与 initramfs 均为 xz），CI 也必须以 `-e SQUASHFS_COMPRESSION=xz` 覆盖，否则 `args.sh` 的默认值会被 CI 环境变量盖掉。
-- **Live 语言可选，默认英文**：`args.sh` 的 `LANGUAGES`（空格分隔的 UTF-8 locale 列表，默认 `en_US.UTF-8`）是唯一来源。`make customize` 用 whiptail `--checklist` 多选，第一个选中的成为 `/etc/locale.conf` 的 `LANG`；`build.sh` 把它写进 `$BUILD_ROOT/root/mods/languages.conf`，`mods/01-base-mod` 据此在 `/etc/locale.gen` 里启用对应 locale 并 `locale-gen`。以前 mod 硬编码 `LANG=zh_CN.UTF-8`，tty1 控制台字体没有汉字字形，pacman 的中文输出全变豆腐块——不要改回硬编码。CI 的 `workflow_dispatch` 有 `language` 下拉项（仿 Fedora 的 `fedora_version`/`compression` 输入），经 `env.LANGUAGES` → `docker run -e LANGUAGES` 传入；push 触发时回退到 `en_US.UTF-8`。
+- **Live 语言可选，默认英文**：`args.sh` 的 `LANGUAGES`（空格分隔的 UTF-8 locale 列表，默认 `en_US.UTF-8`）是唯一来源。`make customize` 用 whiptail `--checklist` 多选，第一个选中的成为 `/etc/locale.conf` 的 `LANG`；`build.sh` 把它写进 `$BUILD_ROOT/root/mods/languages.conf`，`mods/01-base-mod` 据此在 `/etc/locale.gen` 里启用对应 locale 并 `locale-gen`。以前 mod 硬编码 `LANG=zh_CN.UTF-8`，tty1 控制台字体没有汉字字形，pacman 的中文输出全变豆腐块——不要改回硬编码。CI 的 `workflow_dispatch` 有 `language` 下拉项（仿 Fedora 的 `fedora_version`/`compression` 输入），经 `env.LANGUAGES` → `docker run -e LANGUAGES` 传入；push 触发时回退到 `en_US.UTF-8`。**已装到磁盘的系统想切换到中文**（启用 `zh_CN.UTF-8` locale + 装中文字体，Arch 没有 `langpacks-zh_CN` 这种包）的完整命令见 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 6 节。
 
 ### profiledef.sh 关键变量（据官方 README.profile.rst）
 
@@ -61,6 +62,25 @@
 ## C. rootfs 构建
 
 - `pacstrap --root` 不运行 systemd presets，需显式 `systemctl enable`（`mods/01-base-mod` 启用 `getty@tty1`、`serial-getty@ttyS0`、`systemd-networkd`）。否则 ISO 到 `graphical.target` 但没有登录提示，看起来像死机。
+- **手动 chroot 装 lightdm 后服务秒退（`status=1` / `start-limit-hit`）：缺运行时目录**。同一个 `pacstrap` 根因的另一面——`systemd` 的 tmpfiles.d 没跑，lightdm 包带的 `/usr/lib/tmpfiles.d/lightdm.conf` 没被应用，三个目录不会自动建：
+
+  | 目录 | 用途 | 缺失时报错 |
+  |---|---|---|
+  | `/var/lib/lightdm` | lightdm 用户的 HOME | `Error writing X authority: /var/lib/lightdm/.Xauthority: No such file or directory`（**最易漏，是 greeter 秒退的真凶**） |
+  | `/var/lib/lightdm-data` | 用户数据 | `Could not create/enumerate user data directory /var/lib/lightdm-data` |
+  | `/var/cache/lightdm` | 缓存 | （通常不致命） |
+
+  **新 ISO 已内置修复**：`mods/01-base-mod/install.sh` 在建 rootfs 时幂等预建 lightdm 用户和这三个目录，无论 lightdm 是构建时装还是后续在 chroot 手动装都不会再踩。**旧系统/旧 ISO 的补救**（在出问题的系统里以 root 执行）：
+
+  ```bash
+  install -d -o lightdm -g lightdm -m 0700 /var/lib/lightdm
+  install -d -o lightdm -g lightdm -m 0755 /var/lib/lightdm-data
+  install -d -o lightdm -g lightdm -m 0755 /var/cache/lightdm
+  systemctl reset-failed lightdm.service
+  systemctl restart lightdm.service
+  ```
+
+  排查要点：**`journalctl -u lightdm.service` 只看得到主进程**（只有 `session opened` 后 `status=1`），greeter 真因在 `/var/log/lightdm/seat0-greeter.log`，或用 `systemctl stop lightdm.service && timeout 10 lightdm --debug` 前台看。`NoSuchSession: No session 'cN' known` 是 greeter 秒退的连带噪音，目录建好后自行消失，**不要**去改 PAM/logind（`system-login` 里已有 `pam_systemd.so`）。完整版见 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 7.1 节。
 - Live root 密码为空，`pam_unix.so` 必须带 `nullok` 才会接受空密码，否则即使密码正确也 `Login incorrect`。
 - Arch 的中文 locale 由 `glibc` 自带，编辑 `/etc/locale.gen` 打开 `zh_CN.UTF-8 UTF-8` 后 `locale-gen` 即可；**不要**照搬 Fedora 的 `langpacks-zh_CN`（那是 Fedora 包名，Arch 里装不上）。
 - 包缓存（**仅本地构建**）：`KEEP_DOWNLOADED_PKGS=1`（默认）时，`build.sh` 生成临时 pacman.conf 把 `CacheDir` 指向项目 `./pacman-cache/`，并在 chroot 阶段把该目录 bind mount 到 `/var/cache/pacman/pkg`，下载的包跨轮复用；`make clean` 不删它。CI 设 `CI=1`，走原始 `-c` 宿主缓存行为，runner 是临时的所以每轮全新下载。删除 rootfs 前必须先卸载该 bind mount（`build.sh` 与 `clean_all.sh` 的卸载列表都已含此挂载点），否则会破坏本地缓存。

@@ -13,6 +13,25 @@ systemctl enable getty@tty1.service >/dev/null 2>&1 || true
 systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
 judge "Enable network and getty units"
 
+# 1a. Pre-create LightDM's runtime user and directories. Disk systems built
+#     from this ISO often get XFCE/LightDM installed manually later
+#     (`pacman -S lightdm ...`). On a minimal pacstrap rootfs the lightdm
+#     package's tmpfiles.d entries are not applied (systemd presets are skipped
+#     and the alpm hooks may not run in the export flow), so the greeter fails
+#     with "Error writing X authority: /var/lib/lightdm/.Xauthority" and
+#     "Could not create user data directory /var/lib/lightdm-data", and
+#     lightdm.service exits 1 in a restart loop. Creating them here — before
+#     anyone installs lightdm — makes the ISO immune regardless of when/how
+#     lightdm is installed. systemd-sysusers is idempotent, so a later
+#     `pacman -S lightdm` reusing this pre-created user is safe.
+if ! id lightdm >/dev/null 2>&1; then
+    useradd -r -s /usr/bin/nologin -d /var/lib/lightdm -c "Light Display Manager" lightdm >/dev/null 2>&1 || true
+fi
+install -d -o lightdm -g lightdm -m 0700 /var/lib/lightdm
+install -d -o lightdm -g lightdm -m 0755 /var/lib/lightdm-data
+install -d -o lightdm -g lightdm -m 0755 /var/cache/lightdm
+judge "Pre-create LightDM user and runtime directories"
+
 # 1b. Automatic wired DHCP. Without a .network file, systemd-networkd starts
 #     but assigns no address, forcing manual `ip addr` / `dhcpcd` in the Live
 #     shell. DHCP=yes uses networkd's built-in client, no extra package needed.
