@@ -15,7 +15,6 @@ dhcpcd
 
 # Console / customization tools
 nano
-vim
 bash-completion
 sudo
 libnewt

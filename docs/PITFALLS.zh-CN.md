@@ -22,12 +22,14 @@
 | `target not found: whiptail` | 包名 | [F](#f-包名与工具参数坑) |
 | `pacstrap` 报无效选项 | 工具参数 | [F](#f-包名与工具参数坑) |
 | `mkinitcpio -p archiso` 不生成镜像 | 工具参数 | [F](#f-包名与工具参数坑) |
+| `mksquashfs: Unrecognised compressor option -Xdict-size` | 工具参数 | [F](#f-包名与工具参数坑) |
 
 ## A. 命名与架构
 
 - 仓库名 **arch-mini**，不是 manjaro-mini：上游工具是 `archiso`；profile 机制可同时覆盖 Arch 原生和 Manjaro 衍生，反之不行。
 - `mkarchiso` 是一次性工具：它自建 `work/x86_64/airootfs`、从 `packages.<arch>` 安装，无法把 rootfs 交回给用户交互定制，且其 airootfs overlay 不保留权限（强制 644/755 root:root）。因此本项目**不调用 mkarchiso**，而是直接驱动同样的构建块：`pacstrap` → `mkinitcpio` → `mksquashfs` → `xorriso`，同时复用 profile 的 `profiledef.sh` / `grub` / `syslinux` 配置。
 - 两阶段语义与兄弟项目一致：`make chroot`（构建 rootfs + 应用 mods + 交互）→ `make iso`（重建 initramfs + squashfs + ISO）。`make` 一次完成全部。
+- Arch/Manjaro 是滚动发行，不需要 Ubuntu 那种 release codename / suite 输入；本项目没有 `TARGET_UBUNTU_VERSION` 对应项，不需要删除任何 TUI 项。`make customize` 保留 `ISO version`（仅用于产物命名，默认 `1.0.0`）和压缩方式选择。默认压缩为 `xz`（squashfs 与 initramfs 均为 xz），CI 也必须以 `-e SQUASHFS_COMPRESSION=xz` 覆盖，否则 `args.sh` 的默认值会被 CI 环境变量盖掉。
 
 ### profiledef.sh 关键变量（据官方 README.profile.rst）
 
@@ -77,6 +79,8 @@
 - **`profiledef.sh` 关联数组必须显式 `declare -A`**：`file_permissions=(["/etc/shadow"]="0:0:400")` 在 `mkarchiso` 里能跑，是因为它 source 前已 `declare -A`；本项目 `build.sh` 的 `read_profiledef()` 直接 source，不声明就会把字符串 key 当算术下标，报 `arithmetic syntax error: operand expected`。两个 profile 都写成 `declare -A file_permissions=(...)`。
 - **`pacman.conf` 必须有 `Architecture = auto`**：用 `-C` 指定自定义 pacman.conf 时，宿主 `/etc/pacman.d/mirrorlist` 里的 `$arch` 无法解析，报 `mirror ... contains the '$arch' variable, but no 'Architecture' is defined`。两个 profile 的 `[options]` 都要加这一行。
 - **构建日志要落成文件才能随 artifact 上传**：CI 构建步骤用 `... 2>&1 | tee build.log`，上传步骤（`if: always()`）的 `path` 包含 `build.log`。GitHub Actions 的 bash 带 `-o pipefail`，`tee` 返回 0 不会掩盖 `docker run` 的失败。否则失败时 artifact 里既无 ISO 也无日志，只能点进 step 看原始输出。
+- **`mksquashfs` 的 `-Xdict-size` 不能用于 zstd**：默认压缩已改为 xz；zstd 只接受 `-Xcompression-level`，遇到 `-Xdict-size 100%` 会直接 `Unrecognised compressor option` 并退出。`make_squashfs()` 只保留通用的 `-b 1M`，因此 xz/zstd/gzip/lzo 都能用；换压缩算法时也要先确认选项是否被支持。
+- **本轮日志里两类告警不阻断**：`archlinux-keyring` 安装时的 `There is no secret key available to sign with`、mkinitcpio 的 `failed to detect root filesystem`（`autodetect` hook）都只打印警告；日志中 pacstrap 与 initramfs 均显示 `[ OK ]`。不要把它们当成这次失败原因。
 
 ## 交接检查清单
 

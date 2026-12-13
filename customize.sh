@@ -25,8 +25,8 @@ bname=$(whiptail --title "arch-mini customize" --inputbox "Human-readable name:"
 ver=$(whiptail --title "arch-mini customize" --inputbox "ISO version:" 10 60 "$(get_val TARGET_BUILD_VERSION)" 3>&1 1>&2 2>&3) || exit 0
 label=$(whiptail --title "arch-mini customize" --inputbox "ISO label (uppercase, <=32 chars):" 10 60 "$(get_val ISO_LABEL)" 3>&1 1>&2 2>&3) || exit 0
 comp=$(whiptail --title "arch-mini customize" --menu "SquashFS compression:" 14 60 4 \
-    "zstd" "fast, good ratio (default)" \
-    "xz" "highest ratio, slowest" \
+    "xz" "highest ratio, slowest (default)" \
+    "zstd" "fast, good ratio" \
     "gzip" "widest compatibility" \
     "lzo" "fastest, larger" 3>&1 1>&2 2>&3) || exit 0
 

@@ -15,7 +15,7 @@ packages="packages.x86_64"
 bootstrap_packages="bootstrap_packages.x86_64"
 pacman_conf="pacman.conf"
 airootfs_image_type="squashfs"
-airootfs_image_tool_options=('-comp' 'zstd' '-b' '1M')
+airootfs_image_tool_options=('-comp' 'xz' '-b' '1M')
 
 # Kernel command line used by %KERNEL_PARAMS% in bootloader templates.
 kernel_params_x86_64=""

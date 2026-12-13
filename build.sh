@@ -159,9 +159,11 @@ cleanup_before_export() {
 
 make_squashfs() {
     local sfs="$WORK_DIR/iso-root/$INSTALL_DIR/$TARGET_ARCH/airootfs.sfs"
+    # -Xdict-size is not accepted by the supported compressors here (e.g. zstd);
+    # keep only the portable -b option so xz/zstd/gzip/lzo all work.
     $SUDO mksquashfs "$BUILD_ROOT" "$sfs" \
         -noappend -comp "$SQUASHFS_COMPRESSION" \
-        -b 1M -Xdict-size 100% >/dev/null || {
+        -b 1M >/dev/null || {
             print_error "mksquashfs failed"; exit 1;
         }
     ( cd "$(dirname "$sfs")" && $SUDO sha512sum airootfs.sfs > airootfs.sha512 )

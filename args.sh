@@ -48,11 +48,11 @@ export PACMAN_CACHE_DIR="$SCRIPT_DIR/pacman-cache"
 #==========================
 # SquashFS compression
 #==========================
-# xz    - highest ratio, slowest
-# zstd  - fast with a good ratio (default)
+# xz    - highest ratio, slowest (default)
+# zstd  - fast with a good ratio
 # gzip  - widest compatibility
 # lzo   - fastest, larger image
-export SQUASHFS_COMPRESSION="${SQUASHFS_COMPRESSION:-zstd}"
+export SQUASHFS_COMPRESSION="${SQUASHFS_COMPRESSION:-xz}"
 
 # Build timestamp used in the ISO file name.
 export BUILD_DATE="${BUILD_DATE:-$(date +%y%m%d%H%M)}"

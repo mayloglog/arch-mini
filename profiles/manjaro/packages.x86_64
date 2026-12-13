@@ -13,7 +13,6 @@ archiso
 networkmanager
 dhcpcd
 nano
-vim
 bash-completion
 sudo
 libnewt

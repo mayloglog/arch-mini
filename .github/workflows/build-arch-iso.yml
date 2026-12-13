@@ -34,7 +34,7 @@ jobs:
           docker run --rm --privileged \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -e TARGET_DISTRO=archlinux \
-            -e SQUASHFS_COMPRESSION=zstd \
+            -e SQUASHFS_COMPRESSION=xz \
             -e CI=1 \
             archlinux:base \
             bash -lc '
