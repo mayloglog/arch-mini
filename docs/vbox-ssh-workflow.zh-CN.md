@@ -93,7 +93,32 @@ cd /mnt/D/arch-mini
 make clean && make
 ```
 
-## 4. 同步时的四个坑
+## 4. 从虚拟机取回 ISO 和产物
+
+构建产物在虚拟机的 `/mnt/D/arch-mini/dist/`。注意 `/mnt/D` 是**虚拟机内部的挂载点**，未必映射回 Windows 的 D 盘——先按 3.2 节的 `ls -ld /mnt/D` 确认；若确实不是共享文件夹，就必须通过 scp 取回，Windows 侧直接访问不到。
+
+在 **Windows PowerShell** 里执行（端口大写 `-P`，连接 `127.0.0.1:2222`；用户名换成你 SSH 登录时用的，如 `a` 或 `root`）：
+
+```powershell
+# 拉 ISO（文件名含版本/时间戳，会随构建变化；用通配符最省事）
+scp -P 2222 a@127.0.0.1:/mnt/D/arch-mini/dist/arch-base-*.iso C:\Users\may\Desktop\
+
+# 连同校验文件一起拉
+scp -P 2222 a@127.0.0.1:/mnt/D/arch-mini/dist/arch-base-*.iso* C:\Users\may\Desktop\
+```
+
+在 Windows 侧校验传输完整性（把文件名换成实际拉到的）：
+
+```powershell
+cd C:\Users\may\Desktop
+certutil -hashfile arch-base-1.0.0-2612131425-x86_64.iso SHA256
+```
+
+把输出的哈希与 `.sha256` 文件里的值对一下，一致即完整。scp 不支持断点续传，中途断了就整条命令重跑（ISO 约 264 MB）。
+
+> 反向取回其它产物（日志、VDI 等）同理：把源路径换成虚拟机里的绝对路径即可；VDI 较大，走共享文件夹或虚拟介质通常比 scp 更快。
+
+## 5. 同步时的四个坑
 
 1. **地址/端口**：按端口转发配置，Windows 侧应连 `root@127.0.0.1 -p 2222`；`10.0.2.15` 是 NAT 内虚拟机地址，宿主通常直连不到。scp 端口用大写 `-P`。
 2. **文件属主**：scp 以 root 写入后属主是 root，普通用户执行 `make fix-perms` 里的 `sed -i` 会因权限失败，需先 `chown -R a:a`。或者干脆用 root 直接 `bash build.sh`（`build.sh` 的 `need_sudo()` 在 uid=0 时把 `SUDO` 置空，支持 root 构建，只有 makefile 的 `bootstrap` 目标拒绝 root）。
@@ -108,8 +133,8 @@ make clean && make
    ssh -p 2222 root@127.0.0.1 "chown -R a:a /mnt/D/arch-mini"
    ```
 
-## 5. 相关文档
+## 6. 相关文档
 
 - 装桌面、LightDM 排障、固化进 ISO：[xfce-installation.zh-CN.md](xfce-installation.zh-CN.md)
-- 构建与安装的踩坑总集：[PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)
+- 构建与安装的踩坑总集（含缓存被误删、签名超时重试）：[PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)
 - 用 nbd 制作并装到 VDI 的脚本：`test/install-iso-to-disk.sh`
