@@ -22,9 +22,17 @@ OVERLAY_DIR="$PROFILE_DIR/airootfs"
 ISO_NAME="$TARGET_NAME-$TARGET_BUILD_VERSION-$BUILD_DATE-$TARGET_ARCH"
 INSTALL_DIR="arch"
 # Stable search UUID shared by the kernel cmdline (archisosearchuuid) and the
-# /boot/<uuid>.uuid marker file GRUB/the archiso hook search for. Format
-# matches archiso's own (YYYY-mm-dd-HH-MM-SS-00).
-ISO_UUID="${ISO_UUID:-$(date +%Y-%m-%d-%H-%M-%S-00)}"
+# /boot/<uuid>.uuid marker file. An ISO 9660 fs-uuid is derived from the volume
+# timestamp, and libisofs/xorriso use SOURCE_DATE_EPOCH for it when exported.
+# Derive ISO_UUID from that SAME epoch in UTC (exactly like official mkarchiso),
+# otherwise the kernel's archisosearchuuid will not match the ISO's real
+# /dev/disk/by-uuid/<...> and the archiso hook falls into the rescue shell.
+[[ -v SOURCE_DATE_EPOCH ]] || printf -v SOURCE_DATE_EPOCH '%(%s)T' -1
+export SOURCE_DATE_EPOCH
+if [[ -z ${ISO_UUID:-} ]]; then
+    TZ=UTC printf -v ISO_UUID '%(%F-%H-%M-%S-00)T' "$SOURCE_DATE_EPOCH"
+fi
+export ISO_UUID
 
 #---------------------------------------------------------------------------
 # helpers
