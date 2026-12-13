@@ -1,0 +1,6 @@
+base
+linux-firmware
+manjaro-keyring
+mkinitcpio
+mkinitcpio-archiso
+pacman

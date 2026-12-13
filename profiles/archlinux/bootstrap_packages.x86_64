@@ -1,0 +1,5 @@
+base
+linux-firmware
+mkinitcpio
+mkinitcpio-archiso
+pacman

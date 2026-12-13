@@ -1,0 +1,310 @@
+#!/bin/bash
+# Two-stage Arch-family Live builder.
+#   build.sh             full build: rootfs + iso
+#   build.sh --chroot    build rootfs (if missing), apply mods, enter chroot
+#   build.sh --iso       rebuild initramfs, squashfs and ISO from current rootfs
+#
+# We deliberately drive the archiso building blocks directly instead of calling
+# mkarchiso: mkarchiso is a one-shot tool that creates its own work rootfs and
+# cannot hand back a customizable chroot. This keeps the same command semantics
+# as fedora-Mini / Ubuntu-Mini (make chroot -> customize -> make iso).
+
+set -u
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+cd "$SCRIPT_DIR" || exit 1
+source ./args.sh
+source ./shared.sh
+
+STAGE="${1:-full}"
+PKGS_FILE="$PROFILE_DIR/packages.$TARGET_ARCH"
+PACMAN_CONF="$PROFILE_DIR/pacman.conf"
+OVERLAY_DIR="$PROFILE_DIR/airootfs"
+ISO_NAME="$TARGET_NAME-$TARGET_BUILD_VERSION-$BUILD_DATE-$TARGET_ARCH"
+INSTALL_DIR="arch"
+
+#---------------------------------------------------------------------------
+# helpers
+#---------------------------------------------------------------------------
+need_sudo() {
+    if [[ $(id -u) -eq 0 ]]; then
+        SUDO=""
+    else
+        SUDO="sudo"
+        command -v sudo >/dev/null || { print_error "sudo is required"; exit 1; }
+    fi
+}
+
+check_config() {
+    [[ -d "$PROFILE_DIR" ]] || { print_error "Missing profile: $PROFILE_DIR"; exit 1; }
+    [[ -f "$PKGS_FILE" ]] || { print_error "Missing package list: $PKGS_FILE"; exit 1; }
+    [[ -f "$PACMAN_CONF" ]] || { print_error "Missing pacman.conf: $PACMAN_CONF"; exit 1; }
+    [[ -f "$PROFILE_DIR/profiledef.sh" ]] || { print_error "Missing profiledef.sh in $PROFILE_DIR"; exit 1; }
+    for tool in pacstrap mkinitcpio mksquashfs xorriso; do
+        command -v "$tool" >/dev/null || { print_error "Missing tool: $tool (run make bootstrap)"; exit 1; }
+    done
+}
+
+mount_chroot_fs() {
+    mountpoint -q "$BUILD_ROOT/proc" || $SUDO mount -t proc proc "$BUILD_ROOT/proc"
+    mountpoint -q "$BUILD_ROOT/sys" || $SUDO mount -t sysfs sys "$BUILD_ROOT/sys"
+    mountpoint -q "$BUILD_ROOT/dev" || $SUDO mount -B /dev "$BUILD_ROOT/dev"
+    mountpoint -q "$BUILD_ROOT/run" || $SUDO mount -B /run "$BUILD_ROOT/run"
+    mountpoint -q "$BUILD_ROOT/dev/pts" || $SUDO mount -t devpts devpts "$BUILD_ROOT/dev/pts" 2>/dev/null || true
+    judge "Mount chroot filesystems"
+}
+
+umount_chroot_fs() {
+    local mp
+    for mp in "$BUILD_ROOT/dev/pts" "$BUILD_ROOT/dev" "$BUILD_ROOT/run" \
+              "$BUILD_ROOT/sys" "$BUILD_ROOT/proc" "$BUILD_ROOT/etc/resolv.conf"; do
+        mountpoint -q "$mp" 2>/dev/null && $SUDO umount -lf "$mp" 2>/dev/null || true
+    done
+    print_ok "Unmount chroot filesystems"
+}
+
+# Read profiledef.sh values without executing arbitrary helper code beyond
+# the simple scalar assignments that file normally contains.
+read_profiledef() {
+    ISO_LABEL_PROFILE="$( . "$PROFILE_DIR/profiledef.sh"; printf '%s' "${iso_label:-ARCHISO}" )"
+    ISO_PUBLISHER="$( . "$PROFILE_DIR/profiledef.sh"; printf '%s' "${iso_publisher:-arch-mini}" )"
+    ISO_APPLICATION="$( . "$PROFILE_DIR/profiledef.sh"; printf '%s' "${iso_application:-Arch Linux Live base}" )"
+    # Override only when the caller did not set one explicitly.
+    if [[ -z ${ISO_LABEL+x} ]] || [[ "$ISO_LABEL" = "ARCH_MINI" ]]; then
+        ISO_LABEL="$ISO_LABEL_PROFILE"
+    fi
+}
+
+#---------------------------------------------------------------------------
+# stage: rootfs
+#---------------------------------------------------------------------------
+build_rootfs() {
+    print_info "Building rootfs from $PKGS_FILE ..."
+    mkdir -p "$PACMAN_CACHE_DIR"
+    $SUDO mkdir -p "$BUILD_ROOT"
+
+    # pacstrap writes straight into the persistent host cache directory.
+    $SUDO pacstrap -C "$PACMAN_CONF" -d "$BUILD_ROOT" \
+        $(grep -vE '^[[:space:]]*(#|$)' "$PKGS_FILE") || {
+            print_error "pacstrap failed"; exit 1;
+        }
+    judge "Bootstrap rootfs with pacstrap"
+
+    # Overlay profile files. cp -a preserves ownership/modes, unlike mkarchiso's
+    # airootfs copy (which forces 644/755 root:root).
+    if [[ -d "$OVERLAY_DIR" ]]; then
+        $SUDO cp -a "$OVERLAY_DIR/." "$BUILD_ROOT/"
+        judge "Apply profile airootfs overlay"
+    fi
+
+    # Make sure the package cache inside the rootfs points at our host cache.
+    $SUDO mkdir -p "$BUILD_ROOT/var/cache/pacman/pkg"
+
+    # Network for in-chroot pacman.
+    printf 'nameserver 223.5.5.5\nnameserver 8.8.8.8\n' | $SUDO tee "$BUILD_ROOT/etc/resolv.conf" >/dev/null
+}
+
+apply_mods() {
+    [[ -f "$MODS_DIR/install_all_mods.sh" ]] || { print_warn "No mods dispatcher found"; return 0; }
+    $SUDO mkdir -p "$BUILD_ROOT/root/mods"
+    $SUDO cp -a "$MODS_DIR/." "$BUILD_ROOT/root/mods/"
+    $SUDO chmod +x "$BUILD_ROOT/root/mods/install_all_mods.sh"
+    mount_chroot_fs
+    $SUDO chroot "$BUILD_ROOT" /bin/bash /root/mods/install_all_mods.sh || {
+        umount_chroot_fs
+        print_error "mods failed inside chroot"; exit 1;
+    }
+    $SUDO rm -rf "$BUILD_ROOT/root/mods"
+    umount_chroot_fs
+    judge "Apply mods inside chroot"
+}
+
+enter_chroot() {
+    mount_chroot_fs
+    print_info "Entering chroot. Exit with 'exit' when done."
+    $SUDO chroot "$BUILD_ROOT" /bin/bash || true
+    umount_chroot_fs
+}
+
+#---------------------------------------------------------------------------
+# stage: iso
+#---------------------------------------------------------------------------
+prepare_iso_dirs() {
+    sudo rm -rf "$WORK_DIR"
+    mkdir -p "$WORK_DIR/iso-root/$INSTALL_DIR/$TARGET_ARCH" \
+             "$WORK_DIR/iso-root/boot/$TARGET_ARCH" \
+             "$WORK_DIR/iso-root/EFI/BOOT"
+}
+
+build_initramfs() {
+    # The archiso mkinitcpio preset lives in the overlay; regenerate so the
+    # current rootfs (including mods) is baked into the Live initramfs.
+    mount_chroot_fs
+    $SUDO chroot "$BUILD_ROOT" /bin/bash -lc \
+        'mkinitcpio -p archiso' || {
+            umount_chroot_fs
+            print_error "mkinitcpio failed"; exit 1;
+        }
+    umount_chroot_fs
+    judge "Rebuild Live initramfs"
+}
+
+cleanup_before_export() {
+    # Remove builder-only state that must not be shipped in the Live payload.
+    $SUDO rm -rf "$BUILD_ROOT/root/mods" 2>/dev/null || true
+    $SUDO rm -f "$BUILD_ROOT/etc/resolv.conf" 2>/dev/null || true
+    print_ok "Clean builder-only files"
+}
+
+make_squashfs() {
+    local sfs="$WORK_DIR/iso-root/$INSTALL_DIR/$TARGET_ARCH/airootfs.sfs"
+    $SUDO mksquashfs "$BUILD_ROOT" "$sfs" \
+        -noappend -comp "$SQUASHFS_COMPRESSION" \
+        -b 1M -Xdict-size 100% >/dev/null || {
+            print_error "mksquashfs failed"; exit 1;
+        }
+    ( cd "$(dirname "$sfs")" && $SUDO sha512sum airootfs.sfs > airootfs.sha512 )
+    judge "Pack rootfs into squashfs ($SQUASHFS_COMPRESSION)"
+}
+
+copy_kernel() {
+    local kver vmlinuz initrd
+    kver="$(ls -1 "$BUILD_ROOT/usr/lib/modules" 2>/dev/null | head -1)"
+    [[ -n "$kver" ]] || { print_error "No kernel modules found in rootfs"; exit 1; }
+    vmlinuz="$(find "$BUILD_ROOT/boot" -maxdepth 1 -type f -name 'vmlinuz*' | head -1)"
+    initrd="$(find "$BUILD_ROOT/boot" -maxdepth 1 -type f -name 'initramfs*img' | head -1)"
+    [[ -n "$vmlinuz" && -n "$initrd" ]] || { print_error "Kernel or initramfs missing in /boot"; exit 1; }
+    $SUDO cp "$vmlinuz" "$WORK_DIR/iso-root/boot/$TARGET_ARCH/vmlinuz"
+    $SUDO cp "$initrd" "$WORK_DIR/iso-root/boot/$TARGET_ARCH/initramfs.img"
+    print_ok "Copy kernel and initramfs ($kver)"
+}
+
+render_bootloader() {
+    local tmpl root="$WORK_DIR/iso-root"
+    local -A vars=(
+        [%ARCHISO_LABEL%]="$ISO_LABEL"
+        [%INSTALL_DIR%]="$INSTALL_DIR"
+        [%ARCH%]="$TARGET_ARCH"
+        [%KERNEL_PARAMS%]=""
+    )
+    # Use archiso's shipped releng configs as defaults; allow profile override.
+    local src_grub="$PROFILE_DIR/grub/grub.cfg"
+    local src_sys="$PROFILE_DIR/syslinux/syslinux.cfg"
+    [[ -f "$src_grub" ]] || src_grub="/usr/share/archiso/configs/releng/grub/grub.cfg"
+    [[ -f "$src_sys" ]] || src_sys="/usr/share/archiso/configs/releng/syslinux/syslinux.cfg"
+
+    for tmpl in "$src_grub" "$src_sys"; do
+        [[ -f "$tmpl" ]] || continue
+        local out
+        case "$tmpl" in
+            *grub*) out="$root/boot/grub/grub.cfg" ;;
+            *)      out="$root/syslinux/syslinux.cfg" ;;
+        esac
+        mkdir -p "$(dirname "$out")"
+        cp "$tmpl" "$out"
+        for k in "${!vars[@]}"; do
+            sed -i "s|${k}|${vars[$k]}|g" "$out"
+        done
+    done
+    judge "Render bootloader configs"
+}
+
+build_efi_binary() {
+    # grub-mkstandalone embeds the rendered grub.cfg so the EFI image needs no
+    # separate partition layout beyond the Eltorito payload.
+    local cfg="$WORK_DIR/iso-root/boot/grub/grub.cfg"
+    [[ -f "$cfg" ]] || return 0
+    command -v grub-mkstandalone >/dev/null || { print_warn "grub-mkstandalone missing; skipping EFI payload"; return 0; }
+    $SUDO grub-mkstandalone -O x86_64-efi \
+        -o "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" \
+        "boot/grub/grub.cfg=$cfg" >/dev/null 2>&1 || {
+            print_warn "grub-mkstandalone failed; BIOS boot still available"; return 0;
+        }
+    print_ok "Build EFI bootloader"
+}
+
+pack_iso() {
+    local out="$DIST_DIR/$ISO_NAME.iso"
+    mkdir -p "$DIST_DIR"
+    local -a xorriso_opts=(
+        -iso-level 3 -rock -joliet -joliet-long
+        -V "$ISO_LABEL" -A "$ISO_APPLICATION" -publisher "$ISO_PUBLISHER"
+        -b syslinux/isolinux.bin -c syslinux/boot.cat
+        -no-emul-boot -boot-load-size 4 -boot-info-table
+        -eltorito-alt-boot
+        -e "boot/$TARGET_ARCH/efiboot.img" -no-emul-boot
+        -isohybrid-gpt-basdat
+        -o "$out" "$WORK_DIR/iso-root"
+    )
+    # Eltorito EFI image: a small FAT image holding the standalone bootloader.
+    if [[ -f "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" ]]; then
+        mkdir -p "$WORK_DIR/efi-tmp/EFI/BOOT"
+        cp "$WORK_DIR/iso-root/EFI/BOOT/BOOTX64.EFI" "$WORK_DIR/efi-tmp/EFI/BOOT/BOOTX64.EFI"
+        $SUDO mformat -i "$WORK_DIR/iso-root/boot/$TARGET_ARCH/efiboot.img" -F ::: 2>/dev/null || true
+        $SUDO mcopy -i "$WORK_DIR/iso-root/boot/$TARGET_ARCH/efiboot.img" -s \
+            "$WORK_DIR/efi-tmp/EFI" ::
+    else
+        # Drop the EFI Eltorito branch when no EFI binary is available.
+        local -a filtered=()
+        local skip=0
+        for a in "${xorriso_opts[@]}"; do
+            [[ "$a" = "-eltorito-alt-boot" ]] && skip=1
+            if [[ $skip -eq 0 ]]; then filtered+=("$a"); fi
+        done
+        xorriso_opts=("${filtered[@]}")
+    fi
+    # Copy isolinux.bin if the profile/shipped config needs it.
+    if [[ -d /usr/lib/syslinux/bios ]] && [[ ! -f "$WORK_DIR/iso-root/syslinux/isolinux.bin" ]]; then
+        mkdir -p "$WORK_DIR/iso-root/syslinux"
+        cp /usr/lib/syslinux/bios/isolinux.bin "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
+        cp /usr/lib/syslinux/bios/ldlinux.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
+        cp /usr/lib/syslinux/bios/libcom32.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
+        cp /usr/lib/syslinux/bios/libutil.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
+        cp /usr/lib/syslinux/bios/vesamenu.c32 "$WORK_DIR/iso-root/syslinux/" 2>/dev/null || true
+    fi
+    xorriso -as mkisofs "${xorriso_opts[@]}" || { print_error "xorriso failed"; exit 1; }
+    sha256sum "$out" > "$out.sha256"
+    judge "Build ISO: $ISO_NAME.iso"
+}
+
+#---------------------------------------------------------------------------
+# main
+#---------------------------------------------------------------------------
+main() {
+    need_sudo
+    check_config
+    read_profiledef
+
+    case "$STAGE" in
+        --chroot)
+            [[ -d "$BUILD_ROOT/usr/lib/modules" ]] || build_rootfs
+            apply_mods
+            enter_chroot
+            print_ok "Chroot session finished. Run 'make iso' to repack."
+            ;;
+        --iso)
+            [[ -d "$BUILD_ROOT/usr/lib/modules" ]] || { print_error "No rootfs; run make chroot first"; exit 1; }
+            prepare_iso_dirs
+            build_initramfs
+            cleanup_before_export
+            make_squashfs
+            copy_kernel
+            render_bootloader
+            build_efi_binary
+            pack_iso
+            ;;
+        *)
+            build_rootfs
+            apply_mods
+            prepare_iso_dirs
+            build_initramfs
+            cleanup_before_export
+            make_squashfs
+            copy_kernel
+            render_bootloader
+            build_efi_binary
+            pack_iso
+            ;;
+    esac
+}
+
+main

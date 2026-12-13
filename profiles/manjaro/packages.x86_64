@@ -1,0 +1,19 @@
+# Manjaro base (build on a Manjaro host or with manjaro-keyring installed).
+base
+base-devel
+linux
+linux-firmware
+manjaro-keyring
+manjaro-system
+
+mkinitcpio
+mkinitcpio-archiso
+archiso
+
+networkmanager
+dhcpcd
+nano
+vim
+bash-completion
+sudo
+whiptail

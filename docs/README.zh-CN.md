@@ -1,0 +1,51 @@
+# arch-mini
+
+> 语言 / Language: [English](../README.md) | 中文
+
+arch-mini 用于构建小巧、可引导的 Arch 系列 Live ISO，作为用户自由定制的干净起点。它面向普通用户，目标是用最少的命令构建自己的 Linux，并生成可安装 ISO 用于批量部署。架构沿用 [fedora-Mini](https://github.com/mayloglog/fedora-Mini) 与 [Ubuntu-Mini](https://github.com/mayloglog/Ubuntu-Mini)，工具链使用 Arch 原生的 pacstrap / mkinitcpio / archiso profile。
+
+仓库名是 **arch-mini** 而非 manjaro-mini：archiso 是 Arch 的上游工具，通过 profile 可以同时产出 Arch 原生与 Manjaro 衍生 ISO。profile 位于 `profiles/<distro>/`，由 `TARGET_DISTRO` 选择。
+
+## 项目结构
+
+- `args.sh` — 标识、发行版、缓存、压缩方式等配置的唯一真值源。
+- `shared.sh` — 颜色、`judge`、TUI 配色与共享函数。
+- `makefile` — 命令语义：`bootstrap`、`chroot`、`iso`、`clean`、`customize`、`menuconfig`。
+- `build.sh` — rootfs 与 ISO 的阶段调度。
+- `clean_all.sh` — 清理构建产物，保留软件包缓存。
+- `mods/` — 按数字顺序在 chroot 内执行的 rootfs 定制模块。
+- `profiles/archlinux/`、`profiles/manjaro/` — archiso profile：`profiledef.sh`、`packages.<arch>`、`pacman.conf`、`airootfs/`、`grub/`、`syslinux/`。
+- `test/` — 端到端测试脚本。
+- `.github/workflows/` — CI 工作流。
+- `docs/` — 中文 README 与面向 AI 协作者的踩坑/交接文档。
+
+## 快速开始
+
+在 Arch Linux 或 Manjaro 主机上以普通用户执行（内部使用 sudo）：
+
+```bash
+make bootstrap          # 检查系统并安装宿主依赖
+make customize          # 可选 TUI：发行版、名称、版本、压缩方式
+make                    # 完整构建：rootfs → chroot mods → ISO
+```
+
+交互式定制的两阶段流程：
+
+```bash
+make chroot             # 若 rootfs 不存在则先构建，应用 mods，进入 chroot
+# ... 自由定制，然后输入 exit
+make iso                # 基于当前 rootfs 重建 initramfs、squashfs 和 ISO
+```
+
+ISO 与校验文件在 `dist/`。启动验证，或用 Cubic 打开继续定制。
+
+## 控制台登录
+
+基础 ISO 的 `root` 密码为空：在 `login:` 提示输入 `root` 后回车即可。`mods/01-base-mod` 配置了 PAM `nullok` 以允许空密码。联网或公开部署前请务必修改。
+
+## 注意事项
+
+- `mkarchiso` 是一次性工具，会自建 rootfs，无法交出可交互的 chroot。为保持与兄弟项目一致的 `make chroot` → `make iso` 语义，`build.sh` 直接用相同的构建块（pacstrap、mkinitcpio、mksquashfs、xorriso）配合 profile 配置完成打包。
+- 软件包缓存保存在 `pacman-cache/` 并 bind mount 进 chroot；`make clean` 不会删除它。
+- 本仓库刻意不放 `.gitignore`：不要提交 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`。
+- 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。

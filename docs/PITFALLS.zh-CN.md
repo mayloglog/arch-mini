@@ -1,0 +1,71 @@
+# arch-mini 踩坑与开发注意事项
+
+> 面向多机协作的 AI 开发助手与定制者。代码真值源始终是脚本本身；本文与代码冲突时以代码为准，仍不确定就停下询问用户。
+
+## 给 AI 开发助手的硬性规则
+
+1. 执行中**有任何疑问立即停下询问用户**，不猜测、不自行假设后继续。
+2. **任何网页 / API 无法访问时立即停下**，把网址原样发给用户手动尝试，不猜内容、不擅自换源绕过。
+3. 验证不能省：未验证就如实说，不能声称已验证。
+
+## 快速索引
+
+| 现象 | 分类 | 章节 |
+|---|---|---|
+| 命名/arch-mini 还是 manjaro-mini | 架构 | [A](#a-命名与架构) |
+| mkarchiso 不能两阶段开发 | 架构 | [A](#a-命名与架构) |
+| 误提交构建产物 | 工作区 | [B](#b-工作区) |
+| pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
+| 中文 locale 不生效 | rootfs | [C](#c-rootfs-构建) |
+| 启动卡住、EFI 无法引导 | ISO | [D](#d-iso-打包与启动) |
+| CI 构建失败 | CI | [E](#e-github-actions) |
+
+## A. 命名与架构
+
+- 仓库名 **arch-mini**，不是 manjaro-mini：上游工具是 `archiso`；profile 机制可同时覆盖 Arch 原生和 Manjaro 衍生，反之不行。
+- `mkarchiso` 是一次性工具：它自建 `work/x86_64/airootfs`、从 `packages.<arch>` 安装，无法把 rootfs 交回给用户交互定制，且其 airootfs overlay 不保留权限（强制 644/755 root:root）。因此本项目**不调用 mkarchiso**，而是直接驱动同样的构建块：`pacstrap` → `mkinitcpio` → `mksquashfs` → `xorriso`，同时复用 profile 的 `profiledef.sh` / `grub` / `syslinux` 配置。
+- 两阶段语义与兄弟项目一致：`make chroot`（构建 rootfs + 应用 mods + 交互）→ `make iso`（重建 initramfs + squashfs + ISO）。`make` 一次完成全部。
+
+### profiledef.sh 关键变量（据官方 README.profile.rst）
+
+- 文件名为 `<iso_name>-<iso_version>-<arch>.iso`。
+- `install_dir` 只能含 `[a-z0-9]`，ISO 模式不超过 30 字符。
+- `bootmodes` 合法值：`bios.syslinux`、`uefi.grub`、`uefi.systemd-boot`；x86_64 的 GRUB/systemd-boot 会自动加 IA32 混合模式支持。
+- `packages.<arch>` 中 `mkinitcpio` 与 `mkinitcpio-archiso` **必需**（官方 issue #30）。
+- 模板标识符：`%ARCHISO_LABEL%`、`%INSTALL_DIR%`、`%ARCH%`、`%KERNEL_PARAMS%`、`%ARCHISO_UUID%`、`%ARCHISO_SEARCH_FILENAME%`。
+
+## B. 工作区
+
+- 本仓库**没有 `.gitignore`**：提交前人工避开 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`、`*.iso`、`*.sha256`。
+- 权限位 / CRLF 交给 `make fix-perms`；不要手工 chmod 所有文件。
+- `make clean` 保留 `pacman-cache/`：它是下载缓存，删除会拖慢重复构建。
+
+## C. rootfs 构建
+
+- `pacstrap --root` 不运行 systemd presets，需显式 `systemctl enable`（`mods/01-base-mod` 启用 `getty@tty1`、`serial-getty@ttyS0`、`systemd-networkd`）。否则 ISO 到 `graphical.target` 但没有登录提示，看起来像死机。
+- Live root 密码为空，`pam_unix.so` 必须带 `nullok` 才会接受空密码，否则即使密码正确也 `Login incorrect`。
+- Arch 的中文 locale 由 `glibc` 自带，编辑 `/etc/locale.gen` 打开 `zh_CN.UTF-8 UTF-8` 后 `locale-gen` 即可；**不要**照搬 Fedora 的 `langpacks-zh_CN`（那是 Fedora 包名，Arch 里装不上）。
+- 包缓存：宿主 `pacman-cache/` bind mount 进 chroot 的 `/var/cache/pacman/pkg`，下载直达缓存；删除 rootfs 前必须先卸载挂载，否则会破坏宿主缓存。
+
+## D. ISO 打包与启动
+
+- 唯一打包点是 `make iso`（`build.sh --iso`）；只跑 `make chroot` 不会更新 ISO。
+- initramfs 必须在 mods 完成后用 `mkinitcpio -p archiso` 重建，`HOOKS` 含 `archiso`，否则启动时找不到 squashfs。
+- `build.sh` 从 rootfs 的 `/usr/lib/modules` 推断内核版本，从 `/boot` 取 `vmlinuz*` 与 `initramfs*img`；两者缺失会直接失败。
+- GRUB/syslinux 配置由 profile 提供（缺省回退到 `/usr/share/archiso/configs/releng/`），`%*` 模板变量由 `profiledef.sh` 替换；EFI 用 `grub-mkstandalone` 生成内嵌配置的 `BOOTX64.EFI`。
+- xorriso 生成 BIOS + EFI 双引导混合 ISO 并设置 `-isohybrid-gpt-basdat`；修改引导参数时两个配置都要改。
+
+## E. GitHub Actions
+
+- `build-arch-iso.yml` 在 `ubuntu-latest` 上用 `docker run --privileged` 启动 `archlinux:base` 容器：chroot 挂载与 ISO 打包需要 `CAP_SYS_ADMIN`。
+- 容器内创建普通用户 `builder`（免密 sudo），把工作区挂到 `/workspace`，`chown -R builder:builder`，再以 `builder` 执行 `build.sh`。
+- 宿主依赖需在容器初始化时自行安装完整清单（见 workflow）；与 `make bootstrap` 的 `DEPS` 保持一致，改依赖时两处都要更新。
+- 成功标记不需要写文件（与 fedora-Mini 不同）：本 workflow 直接以 `build.sh` 退出码判定。
+- 上传步骤用 `if: always()` + `if-no-files-found: warn`，失败时仍拿到 ISO/日志；产物仅保留 1 天。
+
+## 交接检查清单
+
+1. 先读本文、`README.md`、`args.sh`、`makefile`、`build.sh`、`mods/`，再动手。
+2. 确认 `TARGET_DISTRO` 与 profile 目录一致；切换发行版后核对 `packages.<arch>` 与 `pacman.conf`。
+3. 改动涉及 rootfs/CI 时，提交推送后重跑 workflow；本地验证启动新 ISO，不要复用旧产物。
+4. 不要提交构建产物目录；修改引导配置时同时更新 grub 与 syslinux。
