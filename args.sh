@@ -35,6 +35,13 @@ export TARGET_BUSINESS_NAME="${TARGET_BUSINESS_NAME:-Arch Linux Base}"
 # select multiple languages; CI passes a single locale via workflow input.
 export LANGUAGES="${LANGUAGES:-en_US.UTF-8}"
 
+# Extra kernel command line parameters injected into every bootloader menu via
+# the %KERNEL_PARAMS% placeholder. Default raises the Live CoW overlay from
+# archiso's 256M default to 4G (ArchWiki recommendation), so packages can be
+# installed in the Live session without running out of space. Override with an
+# environment variable (e.g. KERNEL_PARAMS="cow_spacesize=2G quiet").
+export KERNEL_PARAMS="${KERNEL_PARAMS:-cow_spacesize=4G}"
+
 # Version string for the generated ISO.
 export TARGET_BUILD_VERSION="${TARGET_BUILD_VERSION:-1.0.0}"
 

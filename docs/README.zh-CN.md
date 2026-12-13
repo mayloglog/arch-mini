@@ -8,7 +8,7 @@ arch-mini 用于构建小巧、可引导的 Arch 系列 Live ISO，作为用户�
 
 ## 项目结构
 
-- `args.sh` — 标识、发行版、缓存、压缩方式等配置的唯一真值源。
+- `args.sh` — 标识、发行版、缓存、压缩方式、内核参数（`KERNEL_PARAMS` 默认 `cow_spacesize=4G`）等配置的唯一真值源。
 - `shared.sh` — 颜色、`judge`、TUI 配色与共享函数。
 - `makefile` — 命令语义：`bootstrap`、`chroot`、`iso`、`clean`、`customize`、`menuconfig`。
 - `build.sh` — rootfs 与 ISO 的阶段调度。

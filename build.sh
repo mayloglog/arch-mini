@@ -241,7 +241,7 @@ render_bootloader() {
         [%ARCHISO_UUID%]="$ISO_UUID"
         [%INSTALL_DIR%]="$INSTALL_DIR"
         [%ARCH%]="$TARGET_ARCH"
-        [%KERNEL_PARAMS%]=""
+        [%KERNEL_PARAMS%]="$KERNEL_PARAMS"
     )
     # Use archiso's shipped releng configs as defaults; allow profile override.
     local src_grub="$PROFILE_DIR/grub/grub.cfg"

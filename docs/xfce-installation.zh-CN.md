@@ -30,13 +30,13 @@
   echo 'nameserver 223.5.5.5' >> /etc/resolv.conf
   ```
 
-- **磁盘余量**：Live 根分区是 **tmpfs（内存盘）**，默认只有物理内存的一半。装大包前先看：
+- **磁盘余量**：Live 根分区的 overlay 可写层是 **tmpfs（内存盘）**，archiso 默认把它的上限写死为 **`cow_spacesize=256M`**——与虚拟机给了多少内存无关（实测宿主可见 24 GB 内存，可写层仍是 256M）。装大包前先看：
 
   ```
-  df -h /
+  df -h /run/archiso/cowspace
   ```
 
-  VBox 只给 1–2 GB 内存时，可写层可能只有几百 MB，`noto-fonts-cjk` 这种大包会撑爆。要么加内存到 4 GB 以上，要么用第 3 节的轻量字体方案。
+  可用只有约 109M 时，`xfce4` + 字体（解压后数百 MB）必然撑爆。解决办法见坑 4（启动时加内核参数 `cow_spacesize=4G`）或第 3 节的轻量字体方案。
 
 ## 3. 正确的安装命令（临时桌面）
 
@@ -94,12 +94,21 @@ xinit: server error
 
 根因：`/usr/bin/X` 由 **`xorg-server`** 包提供。之前那条长命令因坑 1 整体回滚，`xorg-server` 根本没装进去，所以 `xinit` 找不到 X server。修复：`pacman -S xorg-server xorg-xinit`（只装 `xorg` 组在精简环境里容易漏，显式装 `xorg-server` 最稳妥）。
 
-### 坑 4：`noto-fonts-cjk` 撑爆 Live 的 tmpfs
+### 坑 4：CoW 可写层只有 256M，装 XFCE / 大字体时空间不足
 
-现象：pacman 打印磁盘空间检查后中止。`noto-fonts-cjk` 下载约 188 MiB、解压后约 **298 MiB**，Live 的 tmpfs 若只有几百 MB 就装不下。两个解法：
+现象：`df -h /` 显示根分区只有 256M、可用约 109M， pacman 打印磁盘空间检查后中止；`xfce4` + 字体解压后数百 MB（其中 `noto-fonts-cjk` 单项约 298 MiB），必然装不下。**这不是物理内存不够**——实测 VBox 分配 24 GB 内存时，可写层仍是 256M。
 
-1. 用轻量的 `wqy-zenhei`（十几 MB），中文字形够用（推荐）；
-2. 把 VBox 内存调到 4 GB 以上再装 Noto。
+根因：archiso 的 overlay 可写层挂载在 `/run/archiso/cowspace`，大小由内核参数 `cow_spacesize=` 控制，**官方默认值写死为 `256M`**，与物理内存无关（mkinitcpio-archiso 的 `hooks/archiso`：`cow_spacesize="$(getarg 'cow_spacesize' '256M')"`）。
+
+官方推荐：**ArchWiki「archiso → Adjust the size of the CoW filesystem」明确建议内存充足的系统设为 `cow_spacesize=4G`**。本项目已按推荐值把 `cow_spacesize=4G` 作为默认 `KERNEL_PARAMS` 注入所有 grub/syslinux 菜单（见 `args.sh`，可用环境变量覆盖）。
+
+三种解法：
+
+1. **构建时永久解决（本项目已采用）**：`args.sh` 的 `KERNEL_PARAMS` 默认为 `cow_spacesize=4G`，由 `render_bootloader()` 替换模板的 `%KERNEL_PARAMS%`，BIOS/EFI 全部生效；重建 ISO 后开箱即有 4G 可写层。
+2. **启动时临时解决（不重建 ISO）**：GRUB 菜单按 `e`，在内核行加 `cow_spacesize=2G`（或 4G），`Ctrl+X` 启动；进去后 `df -h /run/archiso/cowspace` 确认变大。
+3. **进入系统后原地扩容**：`mount -o remount,size=4G /run/archiso/cowspace`（ArchWiki 给出的命令；前提是该 tmpfs 还有可分配内存）。
+
+若仍想省空间，用轻量的 `wqy-zenhei`（十几 MB）替代 `noto-fonts-cjk`。
 
 ### 坑 5：tty 上的“豆腐块”不是缺字体，是 locale
 
@@ -119,7 +128,7 @@ xinit: server error
 | `target not found: dbus-x11` | Arch 无此包（Debian/Ubuntu 包名） | 删除该项 |
 | 一条命令里一个错名导致全没装 | pacman 交易整体回滚 | 修正所有包名后重跑 |
 | `/usr/bin/X: No such file or directory` | 缺 `xorg-server` | `pacman -S xorg-server xorg-xinit` |
-| pacman 空间检查后中止 | tmpfs 太小 | 换 `wqy-zenhei` 或加内存 |
+| pacman 空间检查后中止 / 根分区只有 256M | `cow_spacesize` 默认 256M，非物理内存不足 | 内核参数 `cow_spacesize=4G` 或换 `wqy-zenhei` |
 | tty 中文方框 | 控制台字体无中文字形 | `export LANG=C.UTF-8` 或默认英文 locale |
 | `sudo: not found` | 已是 root，Arch 基础 ISO 无 sudo | 直接执行命令 |
 | 重启后桌面/字体消失 | Live 会话特性 | 固化进 ISO |
