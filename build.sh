@@ -79,12 +79,18 @@ make_bootstrap_conf() {
     if is_manjaro; then
         local mirror="$PROFILE_DIR/mirrorlist"
         [[ -f "$mirror" ]] || { print_error "Missing Manjaro mirrorlist: $mirror"; exit 1; }
-        # The target trust chain does not exist yet at pacstrap time, so relax
-        # package signature checks for THIS bootstrap only. The strict profile
-        # conf is restored into the rootfs right after, and setup_manjaro_keyring
-        # populates both keyrings so the shipped system verifies signatures.
+        # Signature checks MUST be fully off for this bootstrap. pacstrap runs
+        # pacman as the HOST, so it verifies with the host's /etc/pacman.d/gnupg
+        # (Arch keys only) -- Manjaro's signers (Mark Wagie, Philip Mueller,
+        # Manjaro Build Server) are "unknown trust" there. `PackageOptional`
+        # is NOT enough: a cached .sig that fails verification still rejects
+        # the package ("invalid or corrupted package (PGP signature)").
+        # Only `Never` skips verification. This is safe: it applies to the
+        # bootstrap conf ONLY; the strict profile conf is restored into the
+        # rootfs right after, and setup_manjaro_keyring() then populates both
+        # keyrings so the shipped system verifies normally.
         sed -e "s|^[[:space:]]*Include[[:space:]]*=[[:space:]]*/etc/pacman.d/mirrorlist|Include = $mirror|" \
-            -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = DatabaseOptional PackageOptional|" \
+            -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = Never|" \
             "$src" > "$dst"
     else
         cp "$src" "$dst"
@@ -411,10 +417,14 @@ if [ "$RANKER" = reflector ]; then
     reflector "${args[@]}" --save /etc/pacman.d/mirrorlist || exit 1
 else
     # pacman-mirrors writes a Manjaro-form mirrorlist to the same path.
+    # `--method rank` sorts by measured response time. Do NOT combine
+    # `--fasttrack` with `--country`: they are mutually exclusive on current
+    # pacman-mirrors ("argument -f/--fasttrack: not allowed with -c/--country")
+    # and the conflict silently falls back to the un-ranked profile list.
     if [ -z "$REGION" ] || [ "$REGION" = all ]; then
-        pacman-mirrors --fasttrack 5 || exit 1
+        pacman-mirrors --method rank || exit 1
     else
-        pacman-mirrors --country "$REGION" --fasttrack 5 || exit 1
+        pacman-mirrors --method rank --country "$REGION" || exit 1
     fi
 fi
 EOS
@@ -485,8 +495,13 @@ build_rootfs() {
     local -a pacstrap_opts=(-C "$conf_bootstrap")
     if use_local_cache; then
         conf_for_pacstrap="$WORK_DIR/pacman-local.conf"
+        # Keep manjaro's bootstrap `SigLevel = Never` (host keyring cannot
+        # verify Manjaro signers); for Arch, relax to PackageOptional as before
+        # so a flaky mirror .sig cannot roll back the whole transaction.
+        local bootstrap_siglevel="DatabaseOptional PackageOptional"
+        if is_manjaro; then bootstrap_siglevel="Never"; fi
         sed -e "s|^[[:space:]]*CacheDir[[:space:]]*=.*|CacheDir = $PACMAN_CACHE_DIR/pkg|" \
-            -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = DatabaseOptional PackageOptional|" \
+            -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = $bootstrap_siglevel|" \
             "$conf_bootstrap" > "$conf_for_pacstrap"
         pacstrap_opts=(-C "$conf_for_pacstrap")
     else
@@ -497,6 +512,31 @@ build_rootfs() {
     # re-fetches what actually failed instead of the whole package set.
     local pkg_list
     pkg_list="$(grep -vE '^[[:space:]]*(#|$)' "$PKGS_FILE")"
+    # Force a clean database sync before pacstrap.
+    #
+    # pacstrap runs `pacman -Sy`, which REUSES an existing *.db when its mtime
+    # looks fresh (HTTP 304 "not modified"). When a rootfs is reused across
+    # builds -- the default for `make`, which never wipes new_building_os --
+    # that leaves STALE metadata behind. Real failure this fixes (Manjaro):
+    # an old extra.db lacked python-npyscreen, so pacman-mirrors could not be
+    # resolved -> its `provides pacman-mirrorlist` vanished -> pacman failed ->
+    # base/archlinux-keyring/manjaro-keyring all failed with the misleading
+    # "unable to satisfy dependency". Deleting the db files (plus any db
+    # cached in the project cache) forces pacstrap to refetch current
+    # databases, i.e. the equivalent of `pacman -Syy`. A brand-new rootfs has
+    # nothing to remove, so this is a no-op on clean builds.
+    local dbdir="$BUILD_ROOT/var/lib/pacman/sync"
+    if [[ -d "$dbdir" ]]; then
+        find "$dbdir" -maxdepth 1 -type f \
+            \( -name '*.db' -o -name '*.db.sig' -o -name '*.db.tar*' \) \
+            -exec $SUDO rm -f {} + 2>/dev/null || true
+        print_info "Cleared stale pacman databases (forcing fresh sync)"
+    fi
+    # The project cache may also hold db files from a prior run; a cached db
+    # can be reused by pacman even after the sync dir is cleaned.
+    find "$PACMAN_CACHE_DIR" -maxdepth 2 -type f \
+        \( -name '*.db' -o -name '*.db.sig' \) -exec rm -f {} + 2>/dev/null || true
+
     local attempt=1
     local max_attempts="${PACSTRAP_RETRIES:-3}"
     while ! $SUDO pacstrap "${pacstrap_opts[@]}" "$BUILD_ROOT" $pkg_list; do
