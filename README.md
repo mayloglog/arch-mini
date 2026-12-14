@@ -36,40 +36,48 @@ make fix-perms  # restore executable bits and convert CRLF to Unix line endings;
 
 The ISO and checksum land in `dist/`. Every target except `help` runs `fix-perms` first, so a repo cloned on Windows needs no manual CRLF handling.
 
+### Building a real Arch or Manjaro ISO
+
+`TARGET_DISTRO` (set with `make customize`) picks `profiles/archlinux/` or `profiles/manjaro/`, and each builds a genuine system of that distro — an Arch host can build either one. `build.sh` handles the differences automatically:
+
+- **Deprecated repos**: the build-time `pacman.conf` is stripped of `community`, `testing` and `staging` sections (Arch merged `community` into `extra` and removed it from mirrors on 2025-03-01). A stale `[community]` would otherwise fail with `community.db ... 404` on every mirror.
+- **Manjaro uses its own repos, not the host's**: `profiles/manjaro/mirrorlist` points at `manjaro/stable/$repo/$arch`. `build.sh` redirects pacstrap to it and installs it into the rootfs, so an Arch build host still produces a system whose `pacman` uses **Manjaro** repos. The trust chain is built with `pacman-key --populate archlinux manjaro` (Manjaro packages need both keyrings).
+- **Kernel naming**: Manjaro has no bare `linux` package; the profile uses `linux-meta`, and build.sh generates the mkinitcpio preset from the kernel actually installed (`vmlinuz-618-x86_64`, etc.).
+- **archiso hook on Manjaro**: Manjaro stable does not ship `archiso` / `mkinitcpio-archiso`, which this builder needs to boot the Live ISO. Their generic mkinitcpio hook files are copied from the Arch build host into the rootfs (the host needs the `archiso` package from `make bootstrap`). The system packages remain 100% Manjaro.
+
+> Manjaro's **official** ISO profiles (at `https://code.manjaro.org/profiles/iso-profiles`) use a different toolchain (`buildiso` + four squashfs layers + Calamares) and are not used here: this project keeps its single-layer self-built ISO and `make chroot` → `make iso` workflow for both distros.
+
 ### Customizing an already-built system
 
 The root filesystem lives in `new_building_os/`. If the directory is missing, `make chroot` builds it from scratch first, then opens an interactive root shell (mounting `/dev`, `/run`, `/proc`, `/sys`, `/dev/pts`, auto-unmounted on exit). Afterwards `make iso` rebuilds the initramfs from the final rootfs, repacks squashfs and produces a new ISO; it does not rerun pacstrap or mods, so manual changes are preserved.
 
 `make chroot` does **no** rebuild on exit, so after installing a desktop or changing config you must run `make iso`. That step works on any Linux host (only generic packing tools are needed; mkinitcpio runs inside the rootfs); only **creating** a new rootfs requires an Arch/Manjaro host. First-time flow: `make bootstrap` → `make customize` → `make`; daily iteration: `make chroot` → `make iso`.
 
-### Choosing the fastest pacman mirror before building
+### Automatic mirror speed test (per distro)
 
-When creating a **new** rootfs, `make` / `make chroot` have pacstrap copy the **host's** `/etc/pacman.d/mirrorlist` into the rootfs; profiles ship no mirrorlist of their own (`profiles/*/pacman.conf` is all `Include = /etc/pacman.d/mirrorlist`). So pick mirrors on the **Arch/Manjaro build host** using the official `reflector`, which benchmarks download rates and sorts by speed:
+Mirror selection is automated and **distro-correct** — the build never benchmarks Manjaro repos with Arch's `reflector`:
 
-```bash
-sudo pacman -S reflector                                         # install once
-sudo cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak    # back up first
-sudo reflector --country China --protocol https --latest 10 --download-timeout 5 --sort rate --save /etc/pacman.d/mirrorlist
-sudo pacman -Syy
-```
+1. **Before `pacstrap`** — `build.sh` probes the mirrorlist that the bootstrap config actually points at (Manjaro's `profiles/manjaro/mirrorlist`, Arch's host list) with `curl`, sorts by measured download time, and makes pacstrap download from the fastest mirror. This is distro-agnostic on purpose: an **Arch host building Manjaro benchmarks Manjaro mirrors**, not Arch's.
+2. **Inside the chroot** — after pacstrap and before mods, the target's own tool writes the fast mirrorlist into the shipped system: `reflector` for Arch, `pacman-mirrors` for Manjaro. This is where the **region** you pick in `make customize` applies (`reflector --country <region>` / `pacman-mirrors -c <region>`; `all` = no filter).
 
-Options: `--country China` limits the benchmark to Chinese mirrors (drop it if you have a proxy or good international bandwidth); `--latest 10` keeps only mirrors synced in the last 10 hours to avoid stale ones; `--sort rate` orders by measured download speed (the key to "fastest"); `--download-timeout 5` stops slow mirrors from stalling the whole benchmark.
+Run `make customize` and pick **Mirror region** — `China` (default), `all`, `Asia`, or a custom country list (`China,Germany` style). It is saved as `MIRROR_REGION` in `args.sh` and used in step 2. Set `MIRROR_RANK=0` in `args.sh` to skip all benchmarking (keeps the profile/host mirrorlist).
 
-Two exceptions:
+Notes:
 
-- **Reusing an existing rootfs** (log shows `Reusing existing rootfs`): pacstrap does not rerun, so the chroot keeps using the old mirrorlist. Overwrite it with the host's latest one before `make chroot`:
-
-  ```bash
-  sudo cp /etc/pacman.d/mirrorlist new_building_os/etc/pacman.d/mirrorlist
-  ```
-
+- **Reusing an existing rootfs** (log shows `Reusing existing rootfs`): pacstrap does not rerun, but the in-chroot step still refreshes the mirrorlist from `make customize`, so no manual copy is needed.
 - **`make iso`**: downloads nothing (mkinitcpio runs inside the rootfs), so mirrors are irrelevant.
+- The package cache `pacman-cache/` is unrelated to mirror choice and needs no changes.
 
-The package cache `pacman-cache/` is unrelated to mirror choice and needs no changes.
+## Console and SSH login
 
-## Console login
+The base ISO ships with OpenSSH preinstalled and configured by `mods/02-ssh-mod` (applied during both `make` and `make chroot`). The `root` password is **`root`** by default:
 
-The base ISO has an empty `root` password: at the `login:` prompt type `root` and press Enter. `mods/01-base-mod` configures PAM `nullok` so an empty password is accepted. Change this before any networked or public deployment.
+- **Console**: at the `login:` prompt use `root` / `root`.
+- **SSH**: `sshd.service` is enabled at boot and permits root password login. Once the Live system has an IP (wired DHCP is enabled in `mods/01-base-mod`), connect with `ssh root@<ip>`. Host keys are generated on first boot and change every boot.
+
+Find the IP with `ip addr` on the console (or check your DHCP / VirtualBox NAT leases). Behind VirtualBox NAT, add a port-forward (host `127.0.0.1:2222` → guest `22`) and connect with `ssh -p 2222 root@127.0.0.1`; see [docs/vbox-ssh-workflow.zh-CN.md](docs/vbox-ssh-workflow.zh-CN.md).
+
+> Security: the `root` / `root` default is for local/Live debugging only. Change it with `passwd root`, or disable password login, before any networked or public deployment.
 
 ## Notes
 

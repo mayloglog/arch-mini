@@ -36,40 +36,48 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 
 产物位于 `dist/`：ISO 与同名 `.sha256` 校验文件。除 `help` 外，每个目标都会先执行 `fix-perms`，所以从 Windows 克隆的仓库无需手工处理 CRLF。
 
+### 构建真正的 Arch 或 Manjaro ISO
+
+`TARGET_DISTRO`（用 `make customize` 设置）选择 `profiles/archlinux/` 或 `profiles/manjaro/`，各自构建出该发行版的真系统——在 Arch 宿主上两者都能构建。`build.sh` 自动处理差异：
+
+- **废弃仓库**：构建用的临时 `pacman.conf` 会剥离 `community`、`testing`、`staging` 段（Arch 已把 `community` 并入 `extra`，2025-03-01 从镜像移除）。残留的 `[community]` 会在每个镜像报 `community.db ... 404`。
+- **manjaro 用自己的源，不用宿主的**：`profiles/manjaro/mirrorlist` 指向 `manjaro/stable/$repo/$arch`。`build.sh` 让 pacstrap 使用它并把它装进 rootfs，所以即使在 Arch 构建机上，产出的系统 `pacman` 也用 **Manjaro** 源。信任链通过 `pacman-key --populate archlinux manjaro` 建立（Manjaro 包需要两个 keyring）。
+- **内核命名**：Manjaro 没有裸 `linux` 包，profile 用 `linux-meta`；build.sh 按实际装上的内核生成 mkinitcpio preset（`vmlinuz-618-x86_64` 等），不写死文件名。
+- **manjaro 上的 archiso hook**：Manjaro stable 不带 `archiso` / `mkinitcpio-archiso`，而自研体系启动 Live ISO 需要它们。build.sh 从 Arch 构建宿主把这两个通用 mkinitcpio hook 文件复制进 rootfs（宿主需 `make bootstrap` 装的 `archiso` 包）；系统包仍 100% 是 Manjaro 的。
+
+> Manjaro **官方** ISO profile（`https://code.manjaro.org/profiles/iso-profiles`）用的是另一套工具链（`buildiso` + 四层 squashfs + Calamares），本项目不使用：两个发行版都保持自研的单层 ISO 与 `make chroot` → `make iso` 工作流。
+
 ### 手动定制已构建的系统
 
 根文件系统保留在 `new_building_os/`。`make chroot` 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 `/dev`、`/run`、`/proc`、`/sys`、`/dev/pts`，退出时自动卸载）。修改完成后，`make iso` 会基于最终 rootfs 重建 initramfs、重新压缩 squashfs 并生成 ISO；它不会重跑 pacstrap 或 mods，手动修改不会被覆盖。
 
 `make chroot` 退出时**不做任何重建**，因此手动安装桌面或改配置后必须执行 `make iso`。make iso 在任意 Linux 宿主上都能完成（只需通用打包工具，mkinitcpio 在 rootfs 内执行）；只有**新建** rootfs 才需要 Arch/Manjaro 宿主。首次构建流程为 `make bootstrap` → `make customize` → `make`，日常迭代为 `make chroot` → `make iso`。
 
-### 构建前选择最快的 pacman 源
+### 自动测速选源（按发行版各走各源）
 
-`make` / `make chroot` **新建** rootfs 时，pacstrap 直接复制**宿主**的 `/etc/pacman.d/mirrorlist` 进 rootfs；profile 不带自己的 mirrorlist（`profiles/*/pacman.conf` 全是 `Include = /etc/pacman.d/mirrorlist`）。所以选源要在 **Arch/Manjaro 构建机**上做，用官方 `reflector` 实测速率排序：
+选源已自动化，且**不会用 Arch 的 reflector 去测 Manjaro 的源**（那样量的是 Arch 仓库，对 manjaro 构建毫无加速）：
 
-```bash
-sudo pacman -S reflector                                         # 只需装一次
-sudo cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak    # 先备份
-sudo reflector --country China --protocol https --latest 10 --download-timeout 5 --sort rate --save /etc/pacman.d/mirrorlist
-sudo pacman -Syy
-```
+1. **pacstrap 之前**：`build.sh` 对引导配置实际指向的 mirrorlist（manjaro 用 `profiles/manjaro/mirrorlist`，arch 用宿主列表）用 `curl` 逐个实测下载耗时并排序，让 pacstrap 从最快的镜像下载。这一步刻意做得与发行版无关：**Arch 宿主构建 Manjaro 时测的是 Manjaro 源**。
+2. **chroot 内**：pacstrap 之后、跑 mods 之前，用目标系统自己的工具把快源写进最终 ISO——Arch 用 `reflector`，Manjaro 用 `pacman-mirrors`。**`make customize` 里选的地区**在这一步生效（`reflector --country <地区>` / `pacman-mirrors -c <地区>`；`all` 表示不限地区）。
 
-参数含义：`--country China` 只测中国镜像（有代理或国际带宽好可去掉）；`--latest 10` 只取最近 10 小时内同步过的站，避免过期源；`--sort rate` 按实测下载速率排序（选"最快"的关键）；`--download-timeout 5` 防止慢站拖死整个测速。
+执行 `make customize`，选 **Mirror region**：`China`（默认）、`all`、`Asia`，或自定义国家列表（`China,Germany` 这种写法）。结果存为 `args.sh` 里的 `MIRROR_REGION`，供第 2 步使用。若要关闭全部测速（沿用原 mirrorlist），在 `args.sh` 设 `MIRROR_RANK=0`。
 
-两种例外：
+几点说明：
 
-- **复用已有 rootfs**（日志出现 `Reusing existing rootfs`）：不会重新 pacstrap，chroot 内仍用旧 mirrorlist。把宿主最新源覆盖进去再 `make chroot`：
+- **复用已有 rootfs**（日志出现 `Reusing existing rootfs`）：不会重新 pacstrap，但 chroot 内那一步仍会按 `make customize` 的设置刷新 mirrorlist，无需手工复制。
+- **`make iso`**：不下载任何包（mkinitcpio 在 rootfs 内执行），与选源无关。
+- 包缓存 `pacman-cache/` 与选源无关，不用动。
 
-  ```bash
-  sudo cp /etc/pacman.d/mirrorlist new_building_os/etc/pacman.d/mirrorlist
-  ```
+## 控制台与 SSH 登录
 
-- **`make iso`**：不下载任何包（mkinitcpio 在 rootfs 内执行），与选源无关，无需处理。
+基础 ISO 已预装并配置好 OpenSSH（由 `mods/02-ssh-mod` 在 `make` 和 `make chroot` 阶段自动应用）。`root` 密码默认为 **`root`**：
 
-包缓存 `pacman-cache/` 与选源无关，不用动。
+- **控制台**：在 `login:` 提示输入 `root` / `root`。
+- **SSH**：`sshd.service` 已设为开机自启并允许 root 密码登录。Live 系统拿到 IP 后（有线 DHCP 由 `mods/01-base-mod` 自动配置），用 `ssh root@<ip>` 连接。host key 在首次启动时生成，每次启动都会变化。
 
-## 控制台登录
+在控制台用 `ip addr` 查看 IP（或查 DHCP / VirtualBox NAT 租约）。VirtualBox NAT 场景需加端口转发（宿主 `127.0.0.1:2222` → 客户机 `22`），再执行 `ssh -p 2222 root@127.0.0.1`；详见 [vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)。
 
-基础 ISO 的 `root` 密码为空：在 `login:` 提示输入 `root` 后回车即可。`mods/01-base-mod` 配置了 PAM `nullok` 以允许空密码。联网或公开部署前请务必修改。
+> 安全：默认 `root` / `root` 仅供本地/Live 调试。联网或公开部署前请用 `passwd root` 修改，或关闭密码登录。
 
 ## 注意事项
 
@@ -84,4 +92,5 @@ sudo pacman -Syy
 - 安装 KDE Plasma 桌面（SDDM + liveuser 自动登录），见 [docs/kde-installation.zh-CN.md](kde-installation.zh-CN.md)。
 - 安装 GNOME 桌面（GDM + liveuser 自动登录、Wayland/X11 坑），见 [docs/gnome-installation.zh-CN.md](gnome-installation.zh-CN.md)。
 - 装完桌面后再次修改 ISO 信息（系统名/版本/卷标/压缩/语言，区分哪些 `make iso` 生效、哪些需重建 rootfs、哪些字段无效），见 [docs/iso-recustomize.zh-CN.md](iso-recustomize.zh-CN.md)。
+- 把生成的 ISO 装到磁盘：解包 rootfs（保留定制）vs 用安装器全新安装、archinstall/Calamares 用法、Manjaro 安装器为何不能直接用，见 [docs/install-your-iso.zh-CN.md](install-your-iso.zh-CN.md)。
 - 用 SSH 调试 VirtualBox 虚拟机、从 Windows 同步工程目录，见 [docs/vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)（含 openssh 安装、端口转发、scp 同步与属主/嵌套坑）。

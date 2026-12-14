@@ -34,6 +34,23 @@ comp=$(whiptail --title "arch-mini customize" --menu "SquashFS compression:" 14 
     "gzip" "widest compatibility" \
     "lzo" "fastest, larger" 3>&1 1>&2 2>&3) || exit 0
 
+# Mirror region. Stored as MIRROR_REGION and used by the in-chroot speed test:
+#   archlinux -> reflector --country <region>   (any country name in Arch's mirror status)
+#   manjaro   -> pacman-mirrors -c <region>     (comma-separated countries, or "all")
+# "all" means no country filter (rank every reachable mirror). Custom is a
+# free-text country list so both tools stay usable outside the preset regions.
+region=$(whiptail --title "arch-mini customize" --menu "Mirror region for speed test:" 15 62 4 \
+    "China" "Chinese mirrors (default)" \
+    "all" "All countries, pick fastest" \
+    "Asia" "Asian mirrors" \
+    "Custom" "Type country name(s) yourself" 3>&1 1>&2 2>&3) || exit 0
+if [[ "$region" == "Custom" ]]; then
+    region=$(whiptail --title "arch-mini customize" --inputbox \
+        "Country name(s), comma-separated (Arch: China; Manjaro: China,Germany; all):" \
+        10 68 "$(get_val MIRROR_REGION)" 3>&1 1>&2 2>&3) || exit 0
+fi
+[[ -n "$region" ]] || { print_error "Mirror region cannot be empty"; exit 1; }
+
 # Multi-select languages. The first selected locale becomes the Live default.
 langs=$(whiptail --title "arch-mini customize" --checklist \
     "Select languages to enable in the Live system (SPACE to toggle):" 20 72 10 \
@@ -58,6 +75,7 @@ set_val TARGET_BUSINESS_NAME "$bname"
 set_val TARGET_BUILD_VERSION "$ver"
 set_val ISO_LABEL "$label"
 set_val SQUASHFS_COMPRESSION "$comp"
+set_val MIRROR_REGION "$region"
 set_val LANGUAGES "$langs"
 judge "Save configuration to args.sh"
-print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | languages: $langs"
+print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs"

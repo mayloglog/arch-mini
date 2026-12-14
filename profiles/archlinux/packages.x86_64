@@ -12,6 +12,7 @@ archiso
 # Networking
 networkmanager
 dhcpcd
+openssh          # preinstalled so a freshly booted ISO is SSH-reachable out of the box
 
 # Console / customization tools
 nano

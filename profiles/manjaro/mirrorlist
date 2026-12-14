@@ -1,0 +1,21 @@
+# Manjaro stable mirrorlist for the arch-mini manjaro profile.
+#
+# Path format is /manjaro/stable/$repo/$arch — NOT Arch's $repo/os/$arch.
+# The profile's pacman.conf sets "Architecture = auto", which is required for
+# pacman to expand $arch in a custom mirrorlist (see docs/PITFALLS.zh-CN.md).
+#
+# This file is used twice:
+#   1. build.sh points the build-time pacman.conf at this absolute path so
+#      pacstrap pulls Manjaro packages even when the host is Arch Linux.
+#   2. build.sh installs a copy into the rootfs at /etc/pacman.d/mirrorlist so
+#      the shipped Live system keeps using Manjaro repos (pacstrap would
+#      otherwise copy the host's Arch mirrorlist into the target).
+#
+# Edit the mirror order to taste; the first reachable mirror wins.
+
+## Manjaro stable
+Server = https://mirrors.tuna.tsinghua.edu.cn/manjaro/stable/$repo/$arch
+Server = https://mirrors.ustc.edu.cn/manjaro/stable/$repo/$arch
+Server = https://mirrors.aliyun.com/manjaro/stable/$repo/$arch
+Server = https://mirrors.bfsu.edu.cn/manjaro/stable/$repo/$arch
+Server = https://mirror.manjaro.org/stable/$repo/$arch

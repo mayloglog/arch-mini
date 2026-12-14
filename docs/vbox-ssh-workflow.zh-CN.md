@@ -6,6 +6,8 @@
 
 ## 1. 虚拟机内安装并启动 sshd
 
+> 若使用本仓库生成的 Live ISO：`openssh` 已预装、`sshd` 已开机自启、root 密码为 `root`（由 `mods/02-ssh-mod` 在 `make` / `make chroot` 阶段配置），可直接 `ssh root@<虚拟机IP>` 登录，本节手动步骤可跳过。以下步骤仅针对"已经装好的磁盘系统"或自建 Live 环境。
+
 Arch 的包名是 `openssh`，服务名是 `sshd`：
 
 ```bash

@@ -93,14 +93,31 @@ make                # 完整重建
 
 **系统内部信息**：`/etc/os-release`、`/etc/hostname`、`/etc/issue` 这些来自 base 包，本项目**没有**用 `TARGET_NAME` / `TARGET_BUSINESS_NAME` 去改它们（`args.sh:24` 的注释说 `TARGET_NAME` 用于 hostname，但代码里并未实现——`build.sh` 只用它拼 ISO 文件名）。想让系统内部显示自定义名称/版本，只能进 chroot 手改：
 
+先 `make chroot` 进入交互 chroot。Arch 的 `/etc/os-release` 是每行 `KEY=value` 的纯文本，用下面这些**不带引号**的短命令逐条改（把 `MyOS` / `1.0` / `myos` 换成你的值）：
+
 ```
-make chroot
-# 在 chroot 里：
-cat /etc/os-release       # 先看现状
-# 用编辑器改 PRETTY_NAME / VERSION_ID 等字段，或改 /etc/hostname
-exit
-make iso
+sed -i s/^NAME=.*/NAME=MyOS/ /etc/os-release
+sed -i s/^PRETTY_NAME=.*/PRETTY_NAME=MyOS/ /etc/os-release
+sed -i s/^ID=.*/ID=myos/ /etc/os-release
+echo VERSION_ID=1.0 >> /etc/os-release
+echo MyOS > /etc/hostname
 ```
+
+改完当场验证（两条都要看）：
+
+```
+cat /etc/os-release
+. /etc/os-release && echo $PRETTY_NAME $VERSION_ID
+```
+
+第二条能正确打印出名字和版本，才说明格式合法。
+
+**两个必须注意的坑**：
+
+1. **名字用空格会输错命令**。上面 `sed` 不带引号，值里一旦有空格，shell 会把它拆成两段，sed 报 `unterminated s command`（和中文输入法转弯同类问题）。想要带空格的显示名（如 `My OS`）得用转义引号，命令变长：`sed -i s/^PRETTY_NAME=.*/PRETTY_NAME=\"My\ OS\"/ /etc/os-release`——更省事的是直接用无空格的 `MyOS`。
+2. **带空格却不加引号会破坏文件**。若写成 `NAME=My OS`（无引号、有空格），`source /etc/os-release` 会报 `OS: command not found`，程序读不到系统名。所以要么无空格（推荐），要么用第 1 点的转义引号写法。
+
+`/etc/issue` 是登录前提示文本，改法同理（用 `sed -i` 整行替换），一般不改也不影响。确认无误后 `exit` 退出 chroot，再 `make iso`。
 
 > 注意：chroot 里的改动会被 `make iso` 原样打进 squashfs，所以这是持久的。但下次 `make clean` + 完整重建会丢失，除非把改动写成 mod 放进 `mods/`。
 

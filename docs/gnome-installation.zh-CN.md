@@ -28,6 +28,31 @@
   空间不足的三种扩容方法见 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 坑 4。**装到磁盘的系统不受此限制**——GNOME 建议在磁盘系统里装。
 - **显示管理器只能启用一个**：`gdm`、`sddm`、`lightdm` 同时启用会争抢 `display-manager`。装 GNOME 前若启过别的，先 `systemctl disable` 掉。
 
+### 假如你拉取的源是 manjaro
+
+上面"以 root 执行、没有 sudo"是按 **archlinux** profile 的默认行为写的。如果你的 ISO 是用 `TARGET_DISTRO=manjaro` 构建的（走 `profiles/manjaro/` 的仓库），有几处必须先改，否则会一路踩坑：
+
+**1. 用户/权限模型不同（最易踩）**：Manjaro 没有"空密码 root 直接登录"这回事，默认是有密码的普通用户 + `sudo`。本文所有命令都要加 `sudo`（或先 `su -` 切 root）。第 4 节建 liveuser 设空密码时，还要确认 PAM 已开 `nullok`，否则空密码自动登录会被拒。
+
+**2. 换源用 pacman-mirrors，别用 reflector**：Manjaro 镜像带的是自己的分支仓库，绝对不能套用 Arch 的 mirrorlist 或 reflector（会把库替换成 Arch 版、依赖断裂）。改源用：
+
+```
+sudo pacman-mirrors -f 5 && sudo pacman -Syu
+```
+
+**3. 双 keyring**：签名要同时载入 Arch 和 Manjaro 两套，遇 `签名无效 / NO_PUBKEY` 时执行：
+
+```
+sudo pacman-key --init
+sudo pacman-key --populate archlinux manjaro
+```
+
+**4. 内核与显卡驱动走 mhwd**：内核是版本化命名（`linux66`、`linux612` 等），不要写 `pacman -S linux`；显卡驱动用 `sudo mhwd -a pci nonfree 0300`，不要手装 `nvidia`。GNOME 的 Wayland 会话对显卡驱动敏感，虚拟机里配不好容易黑屏（第 8 节的 X11 回退仍适用）。查内核用 `mhwd-kernel -li`。
+
+**5. 桌面包名基本一致**：`pacman -S gnome`（GDM 随依赖装上）照用；Manjaro 额外有 `manjaro-gnome-settings`（官方主题，和别的 `manjaro-*-settings` 互斥，只能装一个）。**从 GNOME 换其他桌面前，要先移除 `manjaro-gnome-assets` 元包**，否则主题包冲突装不上。
+
+**6. multilib 默认开启**：Manjaro 的 `[multilib]` 不用像 Arch 那样手动取消注释；仓库里 `community` 已并入 `extra`，见到 `.pacnew` 用 `pacdiff` 合并即可。
+
 ## 3. 安装 GNOME 与 GDM
 
 **分条装**，一个错包名会让整笔交易回滚：

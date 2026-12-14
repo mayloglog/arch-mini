@@ -71,6 +71,20 @@ export PACMAN_CACHE_DIR="$SCRIPT_DIR/pacman-cache"
 export PACSTRAP_RETRIES="${PACSTRAP_RETRIES:-3}"
 
 #==========================
+# pacman mirror benchmarking
+#==========================
+# Mirrors are ranked from INSIDE the built rootfs (after pacstrap, before
+# mods), so the shipped system and any in-chroot pacman calls use the fastest
+# mirrors. Arch uses `reflector`; Manjaro uses `pacman-mirrors`, so each distro
+# keeps its own repo layout (mixing them would point the system at wrong repos).
+# MIRROR_REGION: country filter for the in-chroot ranker. "China" (default),
+# "all" (no country filter), or a comma-separated country list from Custom in
+# `make customize`.
+export MIRROR_REGION="${MIRROR_REGION:-China}"
+# Set to 0 to skip in-chroot benchmarking and keep the profile mirrorlist.
+export MIRROR_RANK="${MIRROR_RANK:-1}"
+
+#==========================
 # SquashFS compression
 #==========================
 # xz    - highest ratio, slowest (default)

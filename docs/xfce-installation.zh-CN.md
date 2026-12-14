@@ -38,6 +38,31 @@
 
   可用只有约 109M 时，`xfce4` + 字体（解压后数百 MB）必然撑爆。解决办法见坑 4（启动时加内核参数 `cow_spacesize=4G`）或第 3 节的轻量字体方案。
 
+### 假如你拉取的源是 manjaro
+
+上面"root 空密码、无需 sudo"是按 **archlinux** profile 的默认行为写的。如果你的 ISO 是用 `TARGET_DISTRO=manjaro` 构建的（走 `profiles/manjaro/` 的仓库），有几处必须先改，否则会一路踩坑：
+
+**1. 用户/权限模型不同（最易踩）**：Manjaro 没有"空密码 root 直接登录"这回事，默认是有密码的普通用户 + `sudo`。本文所有命令都要加 `sudo`（或先 `su -` 切 root）。第 7 节建用户设空密码时，还要确认 PAM 已开 `nullok`，否则空密码登录被拒。
+
+**2. 换源用 pacman-mirrors，别用 reflector**：Manjaro 镜像带的是自己的分支仓库，绝对不能套用 Arch 的 mirrorlist 或 reflector（会把库替换成 Arch 版、依赖断裂）。改源用：
+
+```
+sudo pacman-mirrors -f 5 && sudo pacman -Syu
+```
+
+**3. 双 keyring**：签名要同时载入 Arch 和 Manjaro 两套，遇 `签名无效 / NO_PUBKEY` 时执行：
+
+```
+sudo pacman-key --init
+sudo pacman-key --populate archlinux manjaro
+```
+
+**4. 内核与显卡驱动走 mhwd**：内核是版本化命名（`linux66`、`linux612` 等），不要写 `pacman -S linux`；显卡驱动用 `sudo mhwd -a pci nonfree 0300`，不要手装 `nvidia`。查内核用 `mhwd-kernel -li`。
+
+**5. 桌面包名基本一致**：`pacman -S xfce4 xfce4-goodies` 照用；Manjaro 额外有 `manjaro-xfce-settings`（官方主题，和别的 `manjaro-*-settings` 互斥，只能装一个），可选装以贴近官方 ISO 外观。
+
+**6. multilib 默认开启**：Manjaro 的 `[multilib]` 不用像 Arch 那样手动取消注释；仓库里 `community` 已并入 `extra`，见到 `.pacnew` 用 `pacdiff` 合并即可。
+
 ## 3. 正确的安装命令（临时桌面）
 
 分三步装，便于定位失败点：

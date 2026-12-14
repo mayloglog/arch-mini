@@ -46,6 +46,180 @@ need_sudo() {
     fi
 }
 
+# Strip repositories that upstream removed from all mirrors. Arch merged
+# [community] into [extra] in 2023 and deleted the old repo metadata on
+# 2025-03-01; a stale [community] section makes `pacstrap -Sy` fail on every
+# mirror with "community.db ... 404". The profile pacman.conf is cleaned at
+# build time so this is automatic for BOTH distros and survives profile edits.
+# Applied only to the temp build config; the strict profile config is restored
+# into the rootfs afterwards.
+sanitize_pacman_conf() {
+    local src="$1" dst="$2"
+    awk '
+      /^[[:space:]]*\[/ {
+        # A new section starts. Decide whether to drop everything until the
+        # next section header, based on the section name on this line.
+        drop = ($0 ~ /^[[:space:]]*\[(community|community-testing|testing|testing-debug|staging|staging-debug)\][[:space:]]*$/)
+      }
+      !drop { print }
+    ' "$src" > "$dst"
+}
+
+is_manjaro() { [[ "$TARGET_DISTRO" == "manjaro" ]]; }
+
+# Build the pacstrap-time pacman.conf. For Manjaro the profile ships its own
+# mirrorlist (profiles/manjaro/mirrorlist) pointing at manjaro/stable/$repo/$arch;
+# we rewrite every "Include = /etc/pacman.d/mirrorlist" to that absolute path so
+# pacstrap pulls Manjaro packages even on an Arch host. The stock Arch profile
+# keeps using the host mirrorlist. Signature checks are relaxed here because the
+# target keyring does not exist yet; the strict profile conf is restored later.
+# $1 = sanitized source conf, $2 = output conf for pacstrap.
+make_bootstrap_conf() {
+    local src="$1" dst="$2"
+    if is_manjaro; then
+        local mirror="$PROFILE_DIR/mirrorlist"
+        [[ -f "$mirror" ]] || { print_error "Missing Manjaro mirrorlist: $mirror"; exit 1; }
+        # The target trust chain does not exist yet at pacstrap time, so relax
+        # package signature checks for THIS bootstrap only. The strict profile
+        # conf is restored into the rootfs right after, and setup_manjaro_keyring
+        # populates both keyrings so the shipped system verifies signatures.
+        sed -e "s|^[[:space:]]*Include[[:space:]]*=[[:space:]]*/etc/pacman.d/mirrorlist|Include = $mirror|" \
+            -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = DatabaseOptional PackageOptional|" \
+            "$src" > "$dst"
+    else
+        cp "$src" "$dst"
+    fi
+}
+
+# Benchmark the mirrorlist BEFORE pacstrap so the build itself downloads from
+# the fastest mirror. Deliberately distro-agnostic: it curls whatever list the
+# bootstrap conf points at, so an Arch host building Manjaro benchmarks MANJARO
+# mirrors. We never call reflector here -- reflector would emit Arch repo paths
+# and break the Manjaro bootstrap. Region is applied later, inside the chroot,
+# by reflector / pacman-mirrors for the shipped ISO.
+rank_mirrorlist_for_pacstrap() {
+    local conf="$1"
+    if [[ "${MIRROR_RANK:-1}" != "1" ]]; then
+        print_info "Pre-pacstrap mirror ranking skipped (MIRROR_RANK=0)"
+        return 0
+    fi
+    if ! command -v curl >/dev/null; then
+        print_warn "curl not found; skipping pre-pacstrap mirror ranking"
+        return 0
+    fi
+
+    local mirrorlist
+    mirrorlist="$(awk -F= '/^[[:space:]]*Include[[:space:]]*=/ {
+        v=$2; gsub(/[[:space:]]/, "", v); print v; exit
+    }' "$conf")"
+    if [[ -z "$mirrorlist" || ! -f "$mirrorlist" ]]; then
+        print_warn "Cannot resolve mirrorlist from $conf; skipping ranking"
+        return 0
+    fi
+
+    local tmp_times="$WORK_DIR/mirror-times.tsv"
+    local ranked="$WORK_DIR/mirrorlist-fast"
+    : > "$tmp_times"
+
+    local n=0 url probe t
+    while IFS= read -r url; do
+        [[ -n "$url" ]] || continue
+        n=$((n + 1))
+        probe="${url//\$repo/core}"
+        probe="${probe//\$arch/$TARGET_ARCH}"
+        # Small range of core.db: enough to reflect download speed without
+        # pulling the whole database. Failures are parked at 9999 so they sort
+        # last (or get dropped entirely if nothing responds).
+        if t="$(curl -fsS -o /dev/null -m 6 --connect-timeout 3 -r 0-262143 \
+                 -w '%{time_total}' "$probe/core.db" 2>/dev/null)"; then
+            printf '%s\t%s\n' "$t" "$url" >> "$tmp_times"
+        else
+            printf '9999\t%s\n' "$url" >> "$tmp_times"
+        fi
+    done < <(awk -F= '/^[[:space:]]*Server[[:space:]]*=/ {
+        v=$2; sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v); print v
+    }' "$mirrorlist")
+
+    if (( n == 0 )); then
+        print_warn "No Server entries in $mirrorlist; skipping ranking"
+        return 0
+    fi
+
+    local ok
+    ok="$(awk -F'\t' '$1 < 9999 {c++} END {print c+0}' "$tmp_times")"
+    if (( ok == 0 )); then
+        print_warn "All $n mirror probe(s) failed; keeping original mirrorlist"
+        return 0
+    fi
+
+    sort -n -t$'\t' -k1,1 "$tmp_times" \
+        | awk -F'\t' '$1 < 9999 {print "Server = " $2}' > "$ranked"
+
+    # Repoint every Include that referenced the old mirrorlist at the ranked
+    # copy. pacstrap copies this conf into the target, but build_rootfs()
+    # restores the strict profile conf there right afterwards, so the host-only
+    # ranked path never leaks into the shipped system.
+    local tmpconf="$WORK_DIR/pacman-ranked.conf"
+    awk -v old="$mirrorlist" -v new="$ranked" '
+      /^[[:space:]]*Include[[:space:]]*=/ {
+        split($0, a, "=")
+        v = a[2]; gsub(/[[:space:]]/, "", v)
+        if (v == old) { sub(/=.*/, "= " new); print; next }
+      }
+      { print }
+    ' "$conf" > "$tmpconf"
+    cp "$tmpconf" "$conf"
+    print_ok "Pre-pacstrap mirror ranking ($TARGET_DISTRO, $ok/$n responded)"
+}
+
+# Populate the Manjaro trust chain inside the freshly bootstrapped rootfs.
+# Manjaro packages are signed by keys in both archlinux-keyring and
+# manjaro-keyring; the host keyring pacstrap copies over only covers Arch.
+# Must run while the chroot filesystems are mounted.
+setup_manjaro_keyring() {
+    mount_chroot_fs
+    $SUDO chroot "$BUILD_ROOT" /bin/bash -lc '
+        rm -rf /etc/pacman.d/gnupg
+        pacman-key --init >/dev/null 2>&1
+        pacman-key --populate archlinux manjaro >/dev/null 2>&1
+    ' || { umount_chroot_fs; print_error "manjaro keyring setup failed"; exit 1; }
+    umount_chroot_fs
+    judge "Initialize Manjaro keyring"
+}
+
+# Manjaro stable does not ship archiso / mkinitcpio-archiso, but this builder's
+# Live boot depends on the archiso mkinitcpio hook. Copy just those hook files
+# from the Arch build host into the rootfs (they are generic initramfs scripts),
+# so a pure-Manjaro package set can still boot the self-built ISO.
+inject_archiso_hooks() {
+    local host_hook_dir="/usr/lib/initcpio"
+    [[ -d "$host_hook_dir/hooks" && -d "$host_hook_dir/install" ]] || {
+        print_error "Arch host is missing $host_hook_dir (install package 'archiso' / 'mkinitcpio-archiso' via make bootstrap)"
+        exit 1;
+    }
+    local f
+    for f in hooks/archiso install/archiso hooks/archiso_shutdown install/archiso_shutdown; do
+        [[ -f "$host_hook_dir/$f" ]] || continue
+        $SUDO install -Dm644 "$host_hook_dir/$f" "$BUILD_ROOT/$host_hook_dir/$f"
+    done
+    # The preset shipped in the overlay hardcodes /boot/vmlinuz-linux (Arch).
+    # Manjaro names kernels by version (vmlinuz-618-x86_64), so regenerate the
+    # preset against the kernel actually installed in this rootfs.
+    local kver vmlinuz
+    kver="$(ls -1 "$BUILD_ROOT/usr/lib/modules" 2>/dev/null | head -1)"
+    vmlinuz="$(find "$BUILD_ROOT/boot" -maxdepth 1 -type f -name 'vmlinuz*' | head -1)"
+    [[ -n "$kver" && -n "$vmlinuz" ]] || { print_error "Cannot detect installed kernel for preset"; exit 1; }
+    $SUDO tee "$BUILD_ROOT/etc/mkinitcpio.d/archiso.preset" >/dev/null <<EOF
+# Generated by build.sh for the $TARGET_DISTRO profile (kernel $kver).
+PRESETS=('default')
+ALL_config='/etc/mkinitcpio.conf'
+ALL_kver='${vmlinuz#"$BUILD_ROOT"}'
+default_image='/boot/initramfs-linux.img'
+default_options=''
+EOF
+    judge "Inject archiso hooks + generate preset ($kver)"
+}
+
 # Local builds reuse downloaded packages from ./pacman-cache. CI sets CI=1 and
 # intentionally starts with a fresh cache on every runner, so it keeps the
 # original host-cache behaviour.
@@ -199,6 +373,64 @@ umount_chroot_fs() {
     print_ok "Unmount chroot filesystems"
 }
 
+# Rank pacman mirrors from INSIDE the rootfs so it matches the target distro:
+#   archlinux -> reflector       writes Arch's   $repo/os/$arch
+#   manjaro   -> pacman-mirrors  writes Manjaro's /manjaro/stable/$repo/$arch
+# Never use reflector for Manjaro (it would replace the repos with Arch's).
+# Runs from apply_mods, i.e. after pacstrap and before mods, so both mod-time
+# installs and the shipped ISO inherit the fast mirrorlist. Failure is
+# non-fatal: the profile mirrorlist already in place is kept.
+rank_mirrors_in_chroot() {
+    [[ "${MIRROR_RANK:-1}" == "1" ]] || { print_info "Mirror ranking skipped (MIRROR_RANK=0)"; return 0; }
+    local region="${MIRROR_REGION:-China}" ranker="reflector"
+    is_manjaro && ranker="pacman-mirrors"
+
+    # A stale resolv.conf symlink from a previous export would leave the
+    # chroot offline, so write a real file for the duration of the ranking.
+    # cleanup_before_export() restores the stub symlink when packing the ISO.
+    printf 'nameserver 223.5.5.5\nnameserver 8.8.8.8\n' | $SUDO tee "$BUILD_ROOT/etc/resolv.conf" >/dev/null
+
+    local rank_dir="$BUILD_ROOT/root/mirror-rank"
+    $SUDO mkdir -p "$rank_dir"
+    local region_q
+    printf -v region_q '%q' "$region"   # safe even if the custom region has quotes
+    {
+        echo '#!/bin/bash'
+        echo 'set -u'
+        echo "REGION=$region_q"
+        echo "RANKER=$ranker"
+        cat <<'EOS'
+command -v "$RANKER" >/dev/null 2>&1 || {
+    pacman -Sy --noconfirm --needed "$RANKER" >/dev/null 2>&1 || exit 1
+}
+if [ "$RANKER" = reflector ]; then
+    args=(--protocol https --latest 10 --download-timeout 5 --fastest 5 --sort rate)
+    if [ -n "$REGION" ] && [ "$REGION" != all ]; then
+        args+=(--country "$REGION")
+    fi
+    reflector "${args[@]}" --save /etc/pacman.d/mirrorlist || exit 1
+else
+    # pacman-mirrors writes a Manjaro-form mirrorlist to the same path.
+    if [ -z "$REGION" ] || [ "$REGION" = all ]; then
+        pacman-mirrors --fasttrack 5 || exit 1
+    else
+        pacman-mirrors --country "$REGION" --fasttrack 5 || exit 1
+    fi
+fi
+EOS
+    } | $SUDO tee "$rank_dir/run.sh" >/dev/null
+    $SUDO chmod +x "$rank_dir/run.sh"
+
+    mount_chroot_fs
+    if $SUDO chroot "$BUILD_ROOT" /bin/bash /root/mirror-rank/run.sh; then
+        judge "Rank mirrors in chroot ($ranker, region=$region)"
+    else
+        print_warn "Mirror ranking failed; keeping the profile mirrorlist"
+    fi
+    $SUDO rm -rf "$rank_dir"
+    umount_chroot_fs
+}
+
 # Read profiledef.sh values without executing arbitrary helper code beyond
 # the simple scalar assignments that file normally contains.
 read_profiledef() {
@@ -236,14 +468,26 @@ build_rootfs() {
     # timing out on one .sig must not roll back the whole transaction. The
     # final rootfs gets the profile's original strict config restored below.
     # CI (CI=1) keeps the original -c host-cache behaviour.
-    local conf_for_pacstrap="$PACMAN_CONF"
-    local -a pacstrap_opts=(-C "$PACMAN_CONF")
+    # Always strip deprecated repo sections first (community/testing/staging),
+    # whether or not the profile still lists them. This is the automatic fix
+    # for "community.db ... 404" on current mirrors.
+    mkdir -p "$WORK_DIR"
+    local conf_clean="$WORK_DIR/pacman-clean.conf"
+    local conf_bootstrap="$WORK_DIR/pacman-bootstrap.conf"
+    sanitize_pacman_conf "$PACMAN_CONF" "$conf_clean"
+    make_bootstrap_conf "$conf_clean" "$conf_bootstrap"
+    # Rank the mirrorlist the bootstrap conf actually points at (Manjaro's
+    # profile list or Arch's host list), so pacstrap downloads from the fastest
+    # mirror of the RIGHT distro. Must run before the local-cache sed below.
+    rank_mirrorlist_for_pacstrap "$conf_bootstrap"
+
+    local conf_for_pacstrap="$conf_bootstrap"
+    local -a pacstrap_opts=(-C "$conf_bootstrap")
     if use_local_cache; then
         conf_for_pacstrap="$WORK_DIR/pacman-local.conf"
-        mkdir -p "$WORK_DIR"
         sed -e "s|^[[:space:]]*CacheDir[[:space:]]*=.*|CacheDir = $PACMAN_CACHE_DIR/pkg|" \
             -e "s|^[[:space:]]*SigLevel[[:space:]]*=.*|SigLevel = DatabaseOptional PackageOptional|" \
-            "$PACMAN_CONF" > "$conf_for_pacstrap"
+            "$conf_bootstrap" > "$conf_for_pacstrap"
         pacstrap_opts=(-C "$conf_for_pacstrap")
     else
         pacstrap_opts+=(-c)
@@ -278,6 +522,21 @@ build_rootfs() {
         judge "Apply profile airootfs overlay"
     fi
 
+    if is_manjaro; then
+        # pacstrap copies the HOST mirrorlist into the target; on an Arch host
+        # that would leave the shipped ISO pointing at Arch repos. Replace it
+        # with the profile's Manjaro mirrorlist so in-guest pacman stays Manjaro.
+        $SUDO install -Dm644 "$PROFILE_DIR/mirrorlist" "$BUILD_ROOT/etc/pacman.d/mirrorlist"
+        print_ok "Install Manjaro mirrorlist into rootfs"
+        # Manjaro packages are signed by keys in both archlinux-keyring and
+        # manjaro-keyring; rebuild the trust chain inside the rootfs now.
+        setup_manjaro_keyring
+        # Manjaro stable has no archiso/mkinitcpio-archiso package. Inject the
+        # archiso mkinitcpio hooks from the Arch build host and regenerate the
+        # preset against the installed (version-named) kernel.
+        inject_archiso_hooks
+    fi
+
     # Make sure the package cache inside the rootfs points at our host cache.
     $SUDO mkdir -p "$BUILD_ROOT/var/cache/pacman/pkg"
 
@@ -286,6 +545,10 @@ build_rootfs() {
 }
 
 apply_mods() {
+    # Rank mirrors with the target distro's own tool before any in-chroot
+    # pacman call, so mod-time installs and the shipped ISO use a fast source
+    # of the RIGHT distro (host being Arch must not benchmark Manjaro repos).
+    rank_mirrors_in_chroot
     [[ -f "$MODS_DIR/install_all_mods.sh" ]] || { print_warn "No mods dispatcher found"; return 0; }
     $SUDO mkdir -p "$BUILD_ROOT/root/mods"
     $SUDO cp -a "$MODS_DIR/." "$BUILD_ROOT/root/mods/"

@@ -1,6 +1,10 @@
+# Bootstrap-stage packages for the Manjaro profile.
+# NOTE: build.sh does not read this file (it uses packages.<arch> via pacstrap);
+# it is kept for profiledef.sh compatibility. Manjaro has no "mkinitcpio-archiso"
+# (Arch-only) and no bare "linux" package — see packages.x86_64.
 base
 linux-firmware
+archlinux-keyring
 manjaro-keyring
 mkinitcpio
-mkinitcpio-archiso
 pacman

@@ -1,17 +1,29 @@
-# Manjaro base (build on a Manjaro host or with manjaro-keyring installed).
+# Manjaro stable base for the arch-mini self-built Live ISO.
+#
+# Key differences from the archlinux profile (do NOT copy Arch package names):
+#   - "linux" does not exist in Manjaro repos. "linux-meta" tracks the current
+#     stable kernel (it pulls in e.g. linux618). The build.sh preset generator
+#     detects the installed kernel at build time instead of hardcoding a name.
+#   - "archiso" / "mkinitcpio-archiso" are Arch-only packages and are NOT in
+#     Manjaro repos. build.sh injects the archiso mkinitcpio hook files from
+#     the Arch build host into the rootfs, so do not list them here.
+#   - manjaro-keyring + archlinux-keyring are both needed: build.sh runs
+#     pacman-key --populate archlinux manjaro during bootstrap.
+
 base
 base-devel
-linux
+linux-meta
 linux-firmware
+archlinux-keyring
 manjaro-keyring
 manjaro-system
+manjaro-release
 
 mkinitcpio
-mkinitcpio-archiso
-archiso
 
 networkmanager
 dhcpcd
+openssh
 nano
 bash-completion
 sudo
