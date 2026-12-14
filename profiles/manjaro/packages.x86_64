@@ -29,6 +29,16 @@ bash-completion
 sudo
 libnewt
 
+# Cinnamon desktop (minimal: no network-manager-applet / gnome-terminal;
+# see docs/cinnamon-installation.zh-CN.md section 9). Packages only take effect
+# on a fresh rootfs; for an existing rootfs install them inside `make chroot`.
+xorg-server
+cinnamon
+lightdm
+lightdm-gtk-greeter
+wqy-zenhei
+fontconfig
+
 # Offline install-to-disk (see archlinux profile): grub + efibootmgr in rootfs
 grub
 efibootmgr

@@ -16,13 +16,13 @@
 ## 2. 前置条件
 
 - **以 root 执行**：ISO 的 `root` 密码为空，登录后就是 root；Arch 基础 ISO 没有 `sudo`，命令前不要加。若用普通用户，在每条命令前加 `sudo`。
-- **网络**：新 ISO 由 `systemd-networkd` + `/etc/systemd/network/20-wired.network`（`DHCP=yes`）自动配网。先验证：
+- **网络**：基础 ISO 由 `systemd-networkd` + `/etc/systemd/network/20-wired.network`（`DHCP=yes`）自动配网。先验证装桌面前能联网：
 
   ```
   ping -c 3 archlinux.org
   ```
 
-  不通时按 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 2 节的静态 IP 兜底方法处理。
+  不通时按 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 2 节的静态 IP 兜底方法处理。**装了 Cinnamon 之后必须切到 NetworkManager**，否则网络设置面板会报"需要运行 NetworkManager"，做法见第 3 节与坑 7。
 
 - **磁盘余量**：Live 会话的可写层是 tmpfs，本项目已把 `cow_spacesize=4G` 设为默认内核参数；临时安装前仍建议确认：
 
@@ -69,11 +69,25 @@ pacman -S --noconfirm wqy-zenhei fontconfig
 fc-cache -fv
 ```
 
-建议补装的常用组件（托盘网络、终端）：
+建议补装的常用组件（托盘网络、终端、磁盘工具）：
 
 ```
-pacman -S --noconfirm networkmanager network-manager-applet gnome-terminal
+pacman -S --noconfirm networkmanager network-manager-applet
+pacman -S --noconfirm velocitty baobab gnome-disk-utility
+```
+
+- `velocitty`：轻量终端模拟器（包名就是 `velocitty`，Arch `extra` 里有，不是 `velociraptor`）。
+- `baobab`：图形化磁盘占用分析（谁占了空间）。
+- `gnome-disk-utility`：磁盘管理（分区、挂载、SMART）。
+
+> 精简取舍：原方案里的 `network-manager-applet` 提供托盘网络图标，但若网络面板仍报错可去掉；`gnome-terminal` 被更轻的 `velocitty` 取代。
+
+**装桌面后切换网络管理（关键，见坑 7）**：`networkmanager` 包虽已装，但基础 ISO 默认只 enable 了 `systemd-networkd`，`NetworkManager.service` 是 disabled，Cinnamon 网络面板会因查不到 NetworkManager 而报错。两者同时管同一网卡还会冲突，所以切过去：
+
+```
 systemctl enable NetworkManager.service
+systemctl disable systemd-networkd.service
+rm -f /etc/systemd/network/20-wired.network
 ```
 
 完成后确认 Cinnamon 的 session 文件存在——LightDM 靠它识别桌面：
@@ -253,6 +267,29 @@ systemctl status lightdm.service
 
 Linux 文字终端字体不含中文字形，装 `wqy-zenhei` 只管图形界面，修不了 tty。临时规避 `export LANG=C.UTF-8`；长期把 `make customize` 的语言选为英文。图形界面中文不受影响。
 
+### 坑 7：网络设置面板提示"需要运行 NetworkManager"
+
+Cinnamon/GNOME 的网络设置面板通过 D-Bus 向 NetworkManager 查询网络设备；`NetworkManager.service` 没运行时就弹这个提示（托盘也可能没有网络图标）。
+
+**根因**：`networkmanager` 和 `network-manager-applet` 包都在，但基础 ISO 的语法是 `systemd-networkd` enabled、`NetworkManager.service` disabled。光装包不够，服务没起来面板就拿不到信息。
+
+**修复**（即第 3 节的切换）：
+
+```
+systemctl enable NetworkManager.service
+systemctl disable systemd-networkd.service
+rm -f /etc/systemd/network/20-wired.network
+```
+
+删掉 `20-wired.network` 是为了避免两个守护进程同时配同一网卡导致冲突，DHCP 交给 NetworkManager。验证：
+
+```
+systemctl is-enabled NetworkManager.service
+systemctl is-enabled systemd-networkd.service
+```
+
+应分别是 `enabled` 和 `disabled`。`test/install-cinnamon.sh` 已内置这段切换，重跑脚本即可幂等修复。若切完仍无网络图标，进桌面后查 `nmcli device status` 确认网卡拿到连接。
+
 ## 9. 固化进 ISO
 
 在 `profiles/archlinux/packages.x86_64`（Manjaro 用对应 profile 的包清单）里加入：
@@ -266,8 +303,12 @@ wqy-zenhei
 fontconfig
 networkmanager
 network-manager-applet
-gnome-terminal
+velocitty
+baobab
+gnome-disk-utility
 ```
+
+若要做中文界面，把 `LANG=zh_CN.UTF-8` 写入 `airootfs/etc/locale.conf` 并在 `locale.gen` 启用 `zh_CN.UTF-8`；见 `test/install-cinnamon.sh --zh-CN` 的实现。同样别忘了 NetworkManager 切换：在 chroot 内 enable `NetworkManager.service`、disable `systemd-networkd.service` 并删掉 `/etc/systemd/network/20-wired.network`（第 3 节/坑 7）。
 
 然后重建。要让新 ISO 开机就自动以 liveuser 登录，还需要把第 4、5 节的**创建脚本、service 和 drop-in 配置**固化——包清单只装包，不会建用户、不会写这些文件：
 
@@ -278,7 +319,7 @@ gnome-terminal
 
 `mods/01-base-mod` 已经预建 lightdm 用户和 PAM `nullok`，所以第 4 节里 PAM 那部分不用在 chroot 中重复执行。要点：固化进 ISO 的是**脚本 + service + drop-in**三份配置，不是 liveuser 用户本身；这样用它装出的磁盘系统也不会自带 liveuser，是否创建由 service 的 enable 状态决定。
 
-注意体积：Cinnamon + X server + 字体让 ISO 明显变大；追求精简可去掉 `network-manager-applet` 与 `gnome-terminal`，并保留轻量中文字体 `wqy-zenhei`。
+注意体积：Cinnamon + X server + 字体让 ISO 明显变大；追求精简可去掉 `network-manager-applet`、`gnome-disk-utility`、`baobab`，终端保留轻量的 `velocitty`，中文字体保留 `wqy-zenhei`。
 
 ## 10. 验证清单
 
@@ -292,3 +333,6 @@ gnome-terminal
 - [ ] `systemctl is-active lightdm.service` 为 `active`，`systemctl get-default` 为 `graphical.target`
 - [ ] 重启后自动进入桌面，`whoami` 为 `liveuser`、`echo $XDG_CURRENT_DESKTOP` 为 `X-Cinnamon`
 - [ ] 桌面里中文正常显示
+- [ ] `velocitty baobab gnome-disk-utility` 已安装（`pacman -Q` 可查）
+- [ ] `systemctl is-enabled NetworkManager.service` 为 `enabled`、`systemd-networkd.service` 为 `disabled`，`/etc/systemd/network/20-wired.network` 已删除
+- [ ] 网络设置面板不再提示"需要运行 NetworkManager"（坑 7）
