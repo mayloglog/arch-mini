@@ -19,25 +19,28 @@ The repository name is **arch-mini**, not manjaro-mini: `archiso` is the upstrea
 - `.github/workflows/` — CI workflows.
 - `docs/` — Chinese README and pitfalls/handover notes for AI collaborators.
 
-## Quick start
+### Common commands
 
 Run on an Arch Linux or Manjaro host, as a normal user (sudo is used internally):
 
 ```bash
-make bootstrap          # check OS and install host dependencies
-make customize          # optional TUI: distro, name, version, compression, languages
-make                    # full build: rootfs -> chroot mods -> ISO
+make            # default target current: check tools → pacstrap a new rootfs → apply mods → rebuild initramfs → pack squashfs + ISO
+make bootstrap  # check non-root and Arch/Manjaro host, install missing dependencies (builds nothing)
+make customize  # TUI: distro, name, human-readable name, version, ISO label, compression, Live languages → writes args.sh
+make menuconfig # TUI: build options, currently only KEEP_DOWNLOADED_PKGS (reuse pacman cache) → writes args.sh
+make chroot     # build rootfs if missing, otherwise reuse; apply mods, then open an interactive root shell (auto-unmount on exit); no ISO
+make iso        # rebuild initramfs + squashfs and produce ISO + .sha256 from the existing rootfs; errors if no rootfs
+make clean      # remove new_building_os/, work/, dist/ and leftover mounts; keeps pacman-cache/
+make fix-perms  # restore executable bits and convert CRLF to Unix line endings; run automatically by every other target
 ```
 
-Two-stage workflow for customization:
+The ISO and checksum land in `dist/`. Every target except `help` runs `fix-perms` first, so a repo cloned on Windows needs no manual CRLF handling.
 
-```bash
-make chroot             # build rootfs if missing, apply mods, enter interactive chroot
-# ... customize freely, then `exit`
-make iso                # rebuild initramfs, squashfs and ISO from the current rootfs
-```
+### Customizing an already-built system
 
-Find the ISO and checksum under `dist/`. Boot it to verify, or open it with Cubic to keep customizing.
+The root filesystem lives in `new_building_os/`. If the directory is missing, `make chroot` builds it from scratch first, then opens an interactive root shell (mounting `/dev`, `/run`, `/proc`, `/sys`, `/dev/pts`, auto-unmounted on exit). Afterwards `make iso` rebuilds the initramfs from the final rootfs, repacks squashfs and produces a new ISO; it does not rerun pacstrap or mods, so manual changes are preserved.
+
+`make chroot` does **no** rebuild on exit, so after installing a desktop or changing config you must run `make iso`. That step works on any Linux host (only generic packing tools are needed; mkinitcpio runs inside the rootfs); only **creating** a new rootfs requires an Arch/Manjaro host. First-time flow: `make bootstrap` → `make customize` → `make`; daily iteration: `make chroot` → `make iso`.
 
 ## Console login
 

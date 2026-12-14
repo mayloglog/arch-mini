@@ -19,25 +19,28 @@ arch-mini 用于构建小巧、可引导的 Arch 系列 Live ISO，作为用户�
 - `.github/workflows/` — CI 工作流。
 - `docs/` — 中文 README 与面向 AI 协作者的踩坑/交接文档。
 
-## 快速开始
+### 常用命令
 
 在 Arch Linux 或 Manjaro 主机上以普通用户执行（内部使用 sudo）：
 
 ```bash
-make bootstrap          # 检查系统并安装宿主依赖
-make customize          # 可选 TUI：发行版、名称、版本、压缩方式、语言（默认英文，可多选）
-make                    # 完整构建：rootfs → chroot mods → ISO
+make            # 默认目标 current：检查工具 → pacstrap 新建 rootfs → chroot 应用 mods → 重建 initramfs → 打包 squashfs + ISO
+make bootstrap  # 检查非 root、宿主为 Arch/Manjaro，并安装缺失依赖（不构建镜像）
+make customize  # TUI：发行版、系统名、可读名称、版本、ISO 卷标、压缩方式、Live 语言 → 写入 args.sh
+make menuconfig # TUI：构建选项，当前仅 KEEP_DOWNLOADED_PKGS（是否复用 pacman 缓存）→ 写入 args.sh
+make chroot     # rootfs 缺失则先构建、否则复用；应用 mods 后进入交互式 root shell（退出自动卸载），不生成 ISO
+make iso        # 基于现有 rootfs 重建 initramfs、squashfs 并生成 ISO + .sha256；无 rootfs 会报错要求先 make chroot
+make clean      # 清理 new_building_os/、work/、dist/ 与残留挂载，保留 pacman-cache/
+make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目标均自动执行
 ```
 
-交互式定制的两阶段流程：
+产物位于 `dist/`：ISO 与同名 `.sha256` 校验文件。除 `help` 外，每个目标都会先执行 `fix-perms`，所以从 Windows 克隆的仓库无需手工处理 CRLF。
 
-```bash
-make chroot             # 若 rootfs 不存在则先构建，应用 mods，进入 chroot
-# ... 自由定制，然后输入 exit
-make iso                # 基于当前 rootfs 重建 initramfs、squashfs 和 ISO
-```
+### 手动定制已构建的系统
 
-ISO 与校验文件在 `dist/`。启动验证，或用 Cubic 打开继续定制。
+根文件系统保留在 `new_building_os/`。`make chroot` 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 `/dev`、`/run`、`/proc`、`/sys`、`/dev/pts`，退出时自动卸载）。修改完成后，`make iso` 会基于最终 rootfs 重建 initramfs、重新压缩 squashfs 并生成 ISO；它不会重跑 pacstrap 或 mods，手动修改不会被覆盖。
+
+`make chroot` 退出时**不做任何重建**，因此手动安装桌面或改配置后必须执行 `make iso`。make iso 在任意 Linux 宿主上都能完成（只需通用打包工具，mkinitcpio 在 rootfs 内执行）；只有**新建** rootfs 才需要 Arch/Manjaro 宿主。首次构建流程为 `make bootstrap` → `make customize` → `make`，日常迭代为 `make chroot` → `make iso`。
 
 ## 控制台登录
 
@@ -52,4 +55,5 @@ ISO 与校验文件在 `dist/`。启动验证，或用 Cubic 打开继续定制�
 - 本仓库刻意不放 `.gitignore`：不要提交 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`。
 - 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。
 - 在 Live ISO 中临时安装桌面与中文字体、或想固化进 ISO，见 [docs/xfce-installation.zh-CN.md](xfce-installation.zh-CN.md)（含包名、空间、`/usr/bin/X` 缺失等踩坑记录）。
+- 安装 Cinnamon 桌面并实现开机自动以 `liveuser` 登录（对齐官方 Live CD），见 [docs/cinnamon-installation.zh-CN.md](cinnamon-installation.zh-CN.md)。
 - 用 SSH 调试 VirtualBox 虚拟机、从 Windows 同步工程目录，见 [docs/vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)（含 openssh 安装、端口转发、scp 同步与属主/嵌套坑）。

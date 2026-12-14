@@ -18,6 +18,7 @@
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
 | 直接跑 `test/*.sh` 报 `/bin/bash^M: 错误的解释器` | CRLF 行尾 | [B](#b-工作区) |
 | `test/*.sh` heredoc 报 `root: 未绑定的变量` | 脚本 | [G](#g-ssh-与脚本调试) |
+| `Moved N cached package(s)` 后 `pacman-cache/pkg` 仍为空 | 缓存被 cleanup 删掉 | [C](#c-rootfs-构建) |
 | SSH 密码正确却报 `Permission denied` | SSH | [G](#g-ssh-与脚本调试) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
 | 所有包 `target not found`（Windows 共享目录构建） | CRLF 行尾 | [C](#c-rootfs-构建) |
@@ -68,7 +69,7 @@
 ## C. rootfs 构建
 
 - **从 Windows 共享目录（如 `/mnt/D/arch-mini`）在 Linux 虚拟机里 `make`，`pacstrap` 报所有包 `target not found: base` / `base-devel` / `linux`…**：不是软件源问题，是 CRLF 行尾污染。`profiles/*/packages.x86_64` 每行实际是 `base\r`，`grep -vE` 读出的包名带回车符，pacman 自然找不到。原 `fix-perms` 只归一化 `*.sh`，已扩展为同时处理 `packages.*`、`bootstrap_packages.*`、`*.conf`、`*.preset` 等数据文件，所以重跑 `make` 会自动修复；旧版本可手动 `sed -i 's/\r$//' profiles/*/packages.* ...`。排查时用 `od -c` 看字节最可靠（`grep -q $'\r'` 在部分 shell 下会假阴性）。
-- `pacstrap --root` 不运行 systemd presets，需显式 `systemctl enable`（`mods/01-base-mod` 启用 `getty@tty1`、`serial-getty@ttyS0`、`systemd-networkd`）。否则 ISO 到 `graphical.target` 但没有登录提示，看起来像死机。
+- **`Moved N cached package(s) out of rootfs into pacman-cache` 打印了，但 `pacman-cache/pkg` 却是空的**：不是 seed/bind 失败，是 `mods/99-cleanup-mod/install.sh` 在 chroot 里执行 `pacman -Scc` + `rm -rf /var/cache/pacman/pkg/*` 时，宿主的 `pacman-cache` 已经 bind 到 `/var/cache/pacman`，于是把刚搬进去的持久化缓存一起删了。判断方法：在 chroot 内 `mount | grep pacman` 若看到 `/dev/sdb on /var/cache/pacman`，就说明该路径是 bind 挂载、不能清。修法是给这两条清理命令加 `mountpoint -q /var/cache/pacman ||` 前缀（已改进脚本，CI 未 bind 时仍会正常清理以缩小 ISO）。**缓存被删空后 `make chroot` 复用 rootfs 不会重新下载**；要重新填充需跑 `make current`（重新 `build_rootfs` → `pacstrap`）。`[ OK ] Moved 452 ...` 这条日志只说明搬运发生过，不能证明缓存还在，最终以宿主终端 `ls pacman-cache/pkg | wc -l` 为准。
 - **手动 chroot 装 lightdm 后服务秒退（`status=1` / `start-limit-hit`）：缺运行时目录**。同一个 `pacstrap` 根因的另一面——`systemd` 的 tmpfiles.d 没跑，lightdm 包带的 `/usr/lib/tmpfiles.d/lightdm.conf` 没被应用，三个目录不会自动建：
 
   | 目录 | 用途 | 缺失时报错 |
