@@ -42,6 +42,31 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 
 `make chroot` 退出时**不做任何重建**，因此手动安装桌面或改配置后必须执行 `make iso`。make iso 在任意 Linux 宿主上都能完成（只需通用打包工具，mkinitcpio 在 rootfs 内执行）；只有**新建** rootfs 才需要 Arch/Manjaro 宿主。首次构建流程为 `make bootstrap` → `make customize` → `make`，日常迭代为 `make chroot` → `make iso`。
 
+### 构建前选择最快的 pacman 源
+
+`make` / `make chroot` **新建** rootfs 时，pacstrap 直接复制**宿主**的 `/etc/pacman.d/mirrorlist` 进 rootfs；profile 不带自己的 mirrorlist（`profiles/*/pacman.conf` 全是 `Include = /etc/pacman.d/mirrorlist`）。所以选源要在 **Arch/Manjaro 构建机**上做，用官方 `reflector` 实测速率排序：
+
+```bash
+sudo pacman -S reflector                                         # 只需装一次
+sudo cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak    # 先备份
+sudo reflector --country China --protocol https --latest 10 --download-timeout 5 --sort rate --save /etc/pacman.d/mirrorlist
+sudo pacman -Syy
+```
+
+参数含义：`--country China` 只测中国镜像（有代理或国际带宽好可去掉）；`--latest 10` 只取最近 10 小时内同步过的站，避免过期源；`--sort rate` 按实测下载速率排序（选"最快"的关键）；`--download-timeout 5` 防止慢站拖死整个测速。
+
+两种例外：
+
+- **复用已有 rootfs**（日志出现 `Reusing existing rootfs`）：不会重新 pacstrap，chroot 内仍用旧 mirrorlist。把宿主最新源覆盖进去再 `make chroot`：
+
+  ```bash
+  sudo cp /etc/pacman.d/mirrorlist new_building_os/etc/pacman.d/mirrorlist
+  ```
+
+- **`make iso`**：不下载任何包（mkinitcpio 在 rootfs 内执行），与选源无关，无需处理。
+
+包缓存 `pacman-cache/` 与选源无关，不用动。
+
 ## 控制台登录
 
 基础 ISO 的 `root` 密码为空：在 `login:` 提示输入 `root` 后回车即可。`mods/01-base-mod` 配置了 PAM `nullok` 以允许空密码。联网或公开部署前请务必修改。
@@ -56,4 +81,7 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 - 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。
 - 在 Live ISO 中临时安装桌面与中文字体、或想固化进 ISO，见 [docs/xfce-installation.zh-CN.md](xfce-installation.zh-CN.md)（含包名、空间、`/usr/bin/X` 缺失等踩坑记录）。
 - 安装 Cinnamon 桌面并实现开机自动以 `liveuser` 登录（对齐官方 Live CD），见 [docs/cinnamon-installation.zh-CN.md](cinnamon-installation.zh-CN.md)。
+- 安装 KDE Plasma 桌面（SDDM + liveuser 自动登录），见 [docs/kde-installation.zh-CN.md](kde-installation.zh-CN.md)。
+- 安装 GNOME 桌面（GDM + liveuser 自动登录、Wayland/X11 坑），见 [docs/gnome-installation.zh-CN.md](gnome-installation.zh-CN.md)。
+- 装完桌面后再次修改 ISO 信息（系统名/版本/卷标/压缩/语言，区分哪些 `make iso` 生效、哪些需重建 rootfs、哪些字段无效），见 [docs/iso-recustomize.zh-CN.md](iso-recustomize.zh-CN.md)。
 - 用 SSH 调试 VirtualBox 虚拟机、从 Windows 同步工程目录，见 [docs/vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)（含 openssh 安装、端口转发、scp 同步与属主/嵌套坑）。

@@ -1,0 +1,249 @@
+# 在 arch-mini 中安装 GNOME 桌面并以 liveuser 自动登录
+
+> 目标效果：开机 → GDM 自动以 `liveuser` 登录 → 直接进入 GNOME 桌面，无需输入密码。
+> 命令按 Arch 官方仓库现状核对过（`gnome` 包组含 GDM）；从 SSH 连接时可整段粘贴，在 VBox 控制台逐字输入时优先用文中的短命令。
+>
+> **先说清楚**：GNOME 的自动登录和 Cinnamon/KDE 不一样——GDM 直接读自己的 `custom.conf`，**不认** LightDM/SDDM 那套 drop-in，而且默认走 Wayland。本文第 5 节给出可用的配置，第 8 节记录虚拟机必踩的坑。
+
+## 1. 先选目标
+
+| 目标 | 做法 | 重启后 |
+| --- | --- | --- |
+| 临时在 Live ISO 里看桌面 | 第 3～4 节直接装，不启用 GDM 也行 | 丢失，属正常现象 |
+| 磁盘系统开机自动进桌面 | 完整走第 3～7 节 | 持久保存 |
+| 把桌面固化进 ISO | 第 9 节，重建 ISO | 新 ISO 开机即带桌面 |
+
+基础 ISO 是纯 tty 系统：包清单里**没有** X server、桌面、显示管理器或中文字体，必须自己装。GNOME 体积大，Live 会话里装之前务必看第 2 节。
+
+## 2. 前置条件
+
+- **以 root 执行**：ISO 的 `root` 密码为空，登录后就是 root；Arch 基础 ISO 没有 `sudo`，命令前不要加。普通用户则在每条命令前加 `sudo`。
+- **网络**：新 ISO 由 `systemd-networkd` 自动配网，先 `ping -c 3 archlinux.org` 验证。不通时按 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 2 节的静态 IP 兜底。
+- **磁盘余量**：Live 可写层是 tmpfs，本项目默认 `cow_spacesize=4G`（见 `args.sh`）。GNOME 解压后是 GB 级，先确认：
+
+  ```
+  df -h /run/archiso/cowspace
+  ```
+
+  空间不足的三种扩容方法见 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 坑 4。**装到磁盘的系统不受此限制**——GNOME 建议在磁盘系统里装。
+- **显示管理器只能启用一个**：`gdm`、`sddm`、`lightdm` 同时启用会争抢 `display-manager`。装 GNOME 前若启过别的，先 `systemctl disable` 掉。
+
+## 3. 安装 GNOME 与 GDM
+
+**分条装**，一个错包名会让整笔交易回滚：
+
+```
+pacman -S --noconfirm xorg-server xorg-xwayland
+pacman -S --noconfirm gnome
+pacman -S --noconfirm wqy-zenhei fontconfig
+fc-cache -fv
+```
+
+- `gnome` 是包组：GNOME Shell + 核心应用 + **GDM**（不用再单独装 gdm）。只想要外壳用 `gnome-shell`，但那样不带 GDM，要另外 `pacman -S gdm`。
+- `xorg-xwayland` 让 Wayland 会话里能跑 X 应用（`gnome` 组通常会带，显式列出更稳）。
+- 桌面中文只要 `wqy-zenhei` 即可；完整 Noto 字体体积很大，Live 里不建议。
+- 想要 GNOME Classic（类 GNOME 2 的传统界面）再装 `gnome-shell-extensions`。
+
+确认会话文件（GDM 靠它识别）：
+
+```
+ls /usr/share/wayland-sessions/ /usr/share/xsessions/
+```
+
+应看到 `gnome.desktop`（Wayland）和 `gnome-xorg.desktop`（X11）。
+
+## 4. 让 liveuser 在开机时自动创建
+
+与其他桌面文档同一机制：官方 Live CD 的 `liveuser` **不是固化在 ISO 里的**（官方 releng 的 `airootfs/etc/passwd` 只有 root），而是开机时按模板创建。好处是每次家目录干净、磁盘系统不残留空密码用户。
+
+**第 1 步：写创建脚本**（幂等）：
+
+```
+cat > /usr/local/bin/create-liveuser <<'EOF'
+#!/bin/bash
+set -u
+id liveuser >/dev/null 2>&1 && exit 0
+useradd -m -s /bin/bash liveuser
+passwd -d liveuser
+usermod -aG wheel,audio,video,network,storage liveuser
+echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/liveuser
+chmod 440 /etc/sudoers.d/liveuser
+EOF
+chmod +x /usr/local/bin/create-liveuser
+```
+
+脚本做了四件事：建用户、设空密码、加入常用组、写免密 sudo drop-in。不想要免密 sudo 就删掉 `echo ... sudoers.d` 和 `chmod 440` 两行。
+
+**第 2 步：写 oneshot service**，`Before` 指向 `gdm.service`：
+
+```
+cat > /etc/systemd/system/create-liveuser.service <<'EOF'
+[Unit]
+Description=Create liveuser for Live desktop autologin
+Before=gdm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/create-liveuser
+
+[Install]
+WantedBy=multi-user.target
+EOF
+```
+
+**第 3 步：启用并立即验证**：
+
+```
+systemctl daemon-reload
+systemctl enable create-liveuser.service
+systemctl start create-liveuser.service
+id liveuser
+passwd -S liveuser
+```
+
+**空密码需要 PAM 允许**：新 ISO 的 `mods/01-base-mod/install.sh` 已给 `/etc/pam.d/system-auth` 和 `/etc/pam.d/login` 的 `pam_unix.so` 加了 `nullok`。旧 ISO 装出的系统补这条（注意 `\ ` 转义空格，无引号、不受输入法影响）：
+
+```
+grep -q nullok /etc/pam.d/system-auth || sed -i /pam_unix.so/s/$/\ nullok/ /etc/pam.d/system-auth
+```
+
+> 磁盘系统若不需要 liveuser，`systemctl disable --now create-liveuser.service` 即可。
+
+## 5. 配置 GDM 自动登录 liveuser
+
+GDM 不用 lightdm/sddm 的 drop-in，直接改 `/etc/gdm/custom.conf` 的 `[daemon]` 段：
+
+```
+mkdir -p /etc/gdm
+cat > /etc/gdm/custom.conf <<'EOF'
+[daemon]
+AutomaticLogin=liveuser
+AutomaticLoginEnable=True
+WaylandEnable=false
+EOF
+```
+
+- `AutomaticLogin=liveuser` + `AutomaticLoginEnable=True` 是自动登录的核心两行。
+- `WaylandEnable=false` **强制走 X11**：虚拟机/无显卡加速环境下 Wayland 容易黑屏或 KMS 报错（见坑 1），X11 更稳。
+- GDM 的自动登录用户必须是**本地普通用户**，`liveuser` 符合；**不要**对 `systemd-homed` 管理的用户或 root 启用自动登录。
+- 若改完 GDM 起不来，从 `Ctrl+Alt+F3` 的 tty 登录，把这两行注释掉即可恢复。
+
+指定自动登录后进入的会话（可选，强制 X11 版 GNOME）：
+
+```
+mkdir -p /var/lib/AccountsService/users
+cat > /var/lib/AccountsService/users/liveuser <<'EOF'
+[User]
+XSession=gnome-xorg
+EOF
+```
+
+会话名以本机 `/usr/share/xsessions/` 和 `/usr/share/wayland-sessions/` 的实际文件为准。
+
+## 6. 启用图形启动
+
+```
+systemctl enable gdm.service
+systemctl set-default graphical.target
+```
+
+`set-default graphical.target` 必须执行，否则开机仍停在 tty。
+
+## 7. 重启验证
+
+```
+reboot
+```
+
+预期：开机后短暂显示 GDM，随即自动进入 GNOME 桌面。打开终端验证：
+
+```
+whoami
+echo $XDG_CURRENT_DESKTOP
+gnome-shell --version
+```
+
+应输出 `liveuser`、`gnome`，以及 GNOME Shell 版本。
+
+## 8. 踩坑记录
+
+### 坑 1：GDM 黑屏 / 只有 TTY（`Failed to open gpu /dev/dri/card0`）
+
+虚拟机缺 KMS 时，GDM 默认优先 Wayland，可能在 KMS 就绪前启动而黑屏。按第 5 节设 `WaylandEnable=false` 强制走 X11 即可。日志定位：
+
+```
+journalctl -u gdm.service
+```
+
+### 坑 2：显示管理器冲突
+
+装 GNOME 前若启过 `lightdm` / `sddm`，再启用 `gdm` 会冲突。同一时刻只能有一个 DM：
+
+```
+systemctl disable lightdm.service sddm.service 2>/dev/null || true
+systemctl enable gdm.service
+```
+
+报 `Failed to execute operation: File exists` 时，是旧 DM 的 `display-manager.service` 软链残留，`systemctl disable` 旧服务后再启用。
+
+### 坑 3：自动登录没生效，停在 GDM 界面
+
+按顺序查：
+
+```
+id liveuser
+systemctl status create-liveuser.service
+cat /etc/gdm/custom.conf
+systemctl status gdm.service
+```
+
+- 无 liveuser → 按第 4 节第 3 步启用创建 service；`failed` 时看 `journalctl -u create-liveuser.service`（常见是脚本没执行位）。
+- 用户有但 GDM 先跑 → service 缺 `Before=gdm.service`，补上后 `systemctl daemon-reload`。
+- `custom.conf` 里 `AutomaticLogin` 拼错、缺 `AutomaticLoginEnable=True` → 按第 5 节重写。
+- 确认没有 `WaylandEnable=false` 之外的旧配置覆盖同一段。
+
+### 坑 4：进了桌面但没有 GNOME Shell 效果 / 动画很慢
+
+无 3D 加速时 Mutter 自动退到 llvmpipe 软件渲染，能进桌面但卡顿。这是环境限制，不是配置错误。按第 5 节走 X11 会话会稳一些。
+
+### 坑 5：锁屏后解不开
+
+GNOME 的锁屏由 GDM 提供。空密码要能解锁，依赖 `pam_unix.so` 的 `nullok`，按第 4 节末尾那条 `sed` 补上。若仍失败，检查 `/etc/pam.d/gdm-password` 是否被改过。
+
+### 坑 6：Live 会话里装的桌面重启后消失
+
+Live ISO 固有行为，不是 bug。要长期存在，用 `test/install-iso-to-disk.sh` 装到磁盘（第 3～7 节在磁盘系统里执行），或按第 9 节固化进 ISO。
+
+## 9. 固化进 ISO
+
+在 `profiles/archlinux/packages.x86_64`（Manjaro 用对应 profile 的包清单）加入：
+
+```
+xorg-server
+xorg-xwayland
+gnome
+wqy-zenhei
+fontconfig
+```
+
+然后重建。要让新 ISO 开机自动以 liveuser 登录，还需要把第 4、5 节的配置固化——包清单只装包，不会写脚本、service 和 `custom.conf`：
+
+1. 执行 `make chroot` 进入 chroot；
+2. 按第 4 节第 1、2 步写 `/usr/local/bin/create-liveuser` 和 `/etc/systemd/system/create-liveuser.service`，并执行第 3 步的 `systemctl daemon-reload` + `systemctl enable create-liveuser.service`；按第 5 节写 `/etc/gdm/custom.conf`（含 `WaylandEnable=false`）；
+3. `id liveuser` 此时应**无输出**——这是对的，用户留给开机时由 service 创建；
+4. `exit` 退出 chroot，再 `make iso` 重新打包。
+
+`mods/01-base-mod` 已预建 lightdm 用户和 PAM `nullok`，PAM 部分不用重复。注意体积：GNOME 是几个桌面里最大的，ISO 会明显变大；追求精简可用 `gnome-shell` + `gdm` 替代 `gnome` 包组。装完想改 ISO 名称/版本，见 [iso-recustomize.zh-CN.md](iso-recustomize.zh-CN.md)。
+
+## 10. 验证清单
+
+- [ ] `ping -c 3 archlinux.org` 通
+- [ ] `df -h /run/archiso/cowspace`（Live 临时安装时）余量足够
+- [ ] 三条 `pacman -S` 无 `target not found`
+- [ ] `ls /usr/share/wayland-sessions/ /usr/share/xsessions/` 有 `gnome.desktop` 和 `gnome-xorg.desktop`
+- [ ] `systemctl is-enabled create-liveuser.service` 为 `enabled`，脚本有执行位；固化时 `id liveuser` 无输出
+- [ ] `/etc/gdm/custom.conf` 含 `AutomaticLogin=liveuser`、`AutomaticLoginEnable=True`、`WaylandEnable=false`
+- [ ] 开机后 `id liveuser` 有输出，`systemctl is-active gdm.service` 为 `active`
+- [ ] 重启后自动进桌面，`whoami` 为 `liveuser`、`echo $XDG_CURRENT_DESKTOP` 为 `gnome`
+- [ ] `gnome-shell --version` 有版本输出，桌面中文正常

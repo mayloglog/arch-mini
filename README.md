@@ -42,6 +42,31 @@ The root filesystem lives in `new_building_os/`. If the directory is missing, `m
 
 `make chroot` does **no** rebuild on exit, so after installing a desktop or changing config you must run `make iso`. That step works on any Linux host (only generic packing tools are needed; mkinitcpio runs inside the rootfs); only **creating** a new rootfs requires an Arch/Manjaro host. First-time flow: `make bootstrap` → `make customize` → `make`; daily iteration: `make chroot` → `make iso`.
 
+### Choosing the fastest pacman mirror before building
+
+When creating a **new** rootfs, `make` / `make chroot` have pacstrap copy the **host's** `/etc/pacman.d/mirrorlist` into the rootfs; profiles ship no mirrorlist of their own (`profiles/*/pacman.conf` is all `Include = /etc/pacman.d/mirrorlist`). So pick mirrors on the **Arch/Manjaro build host** using the official `reflector`, which benchmarks download rates and sorts by speed:
+
+```bash
+sudo pacman -S reflector                                         # install once
+sudo cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak    # back up first
+sudo reflector --country China --protocol https --latest 10 --download-timeout 5 --sort rate --save /etc/pacman.d/mirrorlist
+sudo pacman -Syy
+```
+
+Options: `--country China` limits the benchmark to Chinese mirrors (drop it if you have a proxy or good international bandwidth); `--latest 10` keeps only mirrors synced in the last 10 hours to avoid stale ones; `--sort rate` orders by measured download speed (the key to "fastest"); `--download-timeout 5` stops slow mirrors from stalling the whole benchmark.
+
+Two exceptions:
+
+- **Reusing an existing rootfs** (log shows `Reusing existing rootfs`): pacstrap does not rerun, so the chroot keeps using the old mirrorlist. Overwrite it with the host's latest one before `make chroot`:
+
+  ```bash
+  sudo cp /etc/pacman.d/mirrorlist new_building_os/etc/pacman.d/mirrorlist
+  ```
+
+- **`make iso`**: downloads nothing (mkinitcpio runs inside the rootfs), so mirrors are irrelevant.
+
+The package cache `pacman-cache/` is unrelated to mirror choice and needs no changes.
+
 ## Console login
 
 The base ISO has an empty `root` password: at the `login:` prompt type `root` and press Enter. `mods/01-base-mod` configures PAM `nullok` so an empty password is accepted. Change this before any networked or public deployment.

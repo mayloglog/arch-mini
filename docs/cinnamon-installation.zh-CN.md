@@ -59,20 +59,59 @@ ls /usr/share/xsessions/
 
 应看到 `cinnamon.desktop`（软件渲染会话是 `cinnamon2d.desktop`，显卡异常时在登录界面选它）。
 
-## 4. 建立 liveuser
+## 4. 让 liveuser 在开机时自动创建
 
-官方 Live CD 的桌面用户叫 `liveuser`，空密码。照建：
+官方 Live CD 的桌面用户叫 `liveuser`，但**这个用户并不是固化在 ISO 里的**——`archiso` 官方仓库的 releng profile 的 `airootfs/etc/passwd` 里只有 `root`，liveuser 是开机时由初始化逻辑按模板创建的。这样做有两个好处：每次启动都是全新的干净家目录；把这套 rootfs 装到磁盘后，不会残留一个空密码、免密 sudo 的 liveuser。
+
+本项目用同样思路：不手动 `useradd`，而是放一个幂等的创建脚本，交给 systemd 在图形登录之前跑一次。
+
+**第 1 步：写创建脚本**（`id liveuser` 已存在就直接退出，保证幂等）：
 
 ```
+cat > /usr/local/bin/create-liveuser <<'EOF'
+#!/bin/bash
+set -u
+id liveuser >/dev/null 2>&1 && exit 0
 useradd -m -s /bin/bash liveuser
 passwd -d liveuser
-```
-
-把 liveuser 加入常用组，让音频、视频、网络等资源可用：
-
-```
 usermod -aG wheel,audio,video,network,storage liveuser
+echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/liveuser
+chmod 440 /etc/sudoers.d/liveuser
+EOF
+chmod +x /usr/local/bin/create-liveuser
 ```
+
+脚本做了四件事：建用户、设空密码、加入常用组（音频/视频/网络/存储）、写免密 sudo 的 drop-in。想关掉免密 sudo，删掉脚本里 `echo ... sudoers.d` 和 `chmod 440` 两行即可。
+
+**第 2 步：写 oneshot service**，用 `Before=lightdm.service` 保证在显示管理器启动前建好用户：
+
+```
+cat > /etc/systemd/system/create-liveuser.service <<'EOF'
+[Unit]
+Description=Create liveuser for Live desktop autologin
+Before=lightdm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/create-liveuser
+
+[Install]
+WantedBy=multi-user.target
+EOF
+```
+
+**第 3 步：启用并立即验证**（不必等重启）：
+
+```
+systemctl daemon-reload
+systemctl enable create-liveuser.service
+systemctl start create-liveuser.service
+id liveuser
+passwd -S liveuser
+```
+
+`id liveuser` 有输出、`passwd -S` 显示空密码状态（第二个字段为 `NP` 或密码为空），说明脚本生效。重启后由 service 在开机阶段自动重建，不用手工干预。
 
 **空密码登录需要 PAM 允许**：新 ISO 的 `mods/01-base-mod/install.sh` 已对 `/etc/pam.d/system-auth` 和 `/etc/pam.d/login` 的 `pam_unix.so` 加了 `nullok`，无需再动。旧 ISO 装出的系统若自动登录失败，用这条补：
 
@@ -82,14 +121,7 @@ grep -q nullok /etc/pam.d/system-auth || sed -i /pam_unix.so/s/$/\ nullok/ /etc/
 
 注意 `nullok` 前的空格用反斜杠 `\ ` 转义（`s/$/\ nullok/`），这样命令里没有引号、不受中文输入法影响；若写成裸空格 `sed -i /pam_unix.so/s/$/ nullok/ ...`，shell 会把 ` nullok/` 拆成另一个参数，报 `sed: unterminated s command`。
 
-可选：让 liveuser 免密 sudo（官方 Live CD 的行为）。以 root 先启用 wheel 组再写 drop-in：
-
-```
-sed -i /^#.*wheel/s/^#// /etc/sudoers
-echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/liveuser
-chmod 440 /etc/sudoers.d/liveuser
-visudo -c
-```
+> **与旧做法的区别**：以前是在这里直接 `useradd` 把 liveuser 固化进 rootfs，那样 `make iso` 后 ISO 里、以及用 `test/install-iso-to-disk.sh` 装出的磁盘系统里都会留下这个用户。现在改成开机由 service 创建，磁盘系统是否保留 liveuser 全看你有没有 `systemctl enable create-liveuser.service`——不需要时在磁盘系统里 `systemctl disable --now create-liveuser.service` 即可，不会像固化方案那样删不干净。
 
 ## 5. 配置 LightDM 自动登录 liveuser
 
@@ -173,11 +205,13 @@ systemctl restart lightdm.service
 
 ```
 id liveuser
+systemctl status create-liveuser.service
 cat /etc/lightdm/lightdm.conf.d/99-autologin.conf
 systemctl status lightdm.service
 ```
 
-- `id liveuser` 无输出 → 第 4 节没建用户。
+- `id liveuser` 无输出 → 开机创建没跑。查 `systemctl status create-liveuser.service`：未 enable 就按第 4 节第 3 步启用；`failed` 就看 `journalctl -u create-liveuser.service`（常见是脚本没执行位）。
+- 用户有、但 lightdm 比创建脚本先跑 → 确认 service 里有 `Before=lightdm.service`，然后 `systemctl daemon-reload`。
 - drop-in 文件不存在或拼写错误 → 重写第 5 节。注意 `[Seat:*]` 的星号不能被输入法转成全角字符。
 - lightdm 服务未 active → 回到坑 1。
 - 仍失败且日志提示认证被拒 → 检查 `/etc/pam.d/lightdm-autologin` 是否被改过；Arch 默认有 `auth required pam_permit.so`。
@@ -210,13 +244,14 @@ network-manager-applet
 gnome-terminal
 ```
 
-然后重建。要让新 ISO 开机就自动以 liveuser 登录，还需要把第 4、5 节的用户与配置固化——包清单只装包，不会建用户、不会写 drop-in：
+然后重建。要让新 ISO 开机就自动以 liveuser 登录，还需要把第 4、5 节的**创建脚本、service 和 drop-in 配置**固化——包清单只装包，不会建用户、不会写这些文件：
 
 1. 执行 `make chroot` 进入 chroot；
-2. 在 chroot 内执行第 4 节的 `useradd -m -s /bin/bash liveuser`、`passwd -d liveuser`、`usermod -aG ...`，以及第 5 节的 drop-in 写入；
-3. `exit` 退出 chroot，再执行 `make iso` 重新打包。
+2. 在 chroot 内按第 4 节第 1、2 步写入 `/usr/local/bin/create-liveuser` 和 `/etc/systemd/system/create-liveuser.service`，并执行第 3 步的 `systemctl daemon-reload` + `systemctl enable create-liveuser.service`（chroot 里 `systemctl enable` 会写 `multi-user.target.wants` 软链，不会被 `make iso` 清掉）；再按第 5 节写 lightdm drop-in；
+3. `id liveuser` 此时应无输出——**这是对的**：用户留给开机时由 service 创建，ISO 里不固化；
+4. `exit` 退出 chroot，再执行 `make iso` 重新打包。
 
-`mods/01-base-mod` 已经预建 lightdm 用户和 PAM `nullok`，所以第 4 节里对应的部分不用在 chroot 中重复执行；只需建 liveuser、加组、写 lightdm drop-in。
+`mods/01-base-mod` 已经预建 lightdm 用户和 PAM `nullok`，所以第 4 节里 PAM 那部分不用在 chroot 中重复执行。要点：固化进 ISO 的是**脚本 + service + drop-in**三份配置，不是 liveuser 用户本身；这样用它装出的磁盘系统也不会自带 liveuser，是否创建由 service 的 enable 状态决定。
 
 注意体积：Cinnamon + X server + 字体让 ISO 明显变大；追求精简可去掉 `network-manager-applet` 与 `gnome-terminal`，并保留轻量中文字体 `wqy-zenhei`。
 
@@ -226,7 +261,8 @@ gnome-terminal
 - [ ] `df -h /run/archiso/cowspace`（Live 临时安装时）余量足够
 - [ ] 四条 `pacman -S` 均无 `target not found`
 - [ ] `ls /usr/share/xsessions/` 有 `cinnamon.desktop`
-- [ ] `id liveuser` 有输出，且 `passwd -S liveuser` 显示空密码状态
+- [ ] `systemctl is-enabled create-liveuser.service` 为 `enabled`，脚本 `/usr/local/bin/create-liveuser` 有执行位；固化进 ISO 时 `id liveuser` 应**无**输出（开机才建）
+- [ ] 开机后 `id liveuser` 有输出，`passwd -S liveuser` 显示空密码状态
 - [ ] `/etc/lightdm/lightdm.conf.d/99-autologin.conf` 内容为 `[Seat:*]` + `autologin-user=liveuser` + `autologin-user-timeout=0`
 - [ ] `systemctl is-active lightdm.service` 为 `active`，`systemctl get-default` 为 `graphical.target`
 - [ ] 重启后自动进入桌面，`whoami` 为 `liveuser`、`echo $XDG_CURRENT_DESKTOP` 为 `X-Cinnamon`
