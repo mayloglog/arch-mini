@@ -14,20 +14,20 @@ set -euo pipefail
 # =============================================================================
 
 # ① ISO 镜像完整路径：改成你 `make iso` 生成的文件
-ISO_PATH="/mnt/D/arch-base-1.0.0-2612130842-x86_64.iso"
+ISO_PATH="/mnt/E/arch-base-1.0.0-2612131425-x86_64.iso"
 
 # ② 目标磁盘设备：整盘，不是分区！该盘所有数据会被清空。
 #    你的场景：VDI 经 qemu-nbd 挂到实体机，填 /dev/nbd0
 #    （若换回普通 SATA/SCSI 盘则填 /dev/sdb；NVMe 填 /dev/nvme1n1）
-TARGET_DISK="/dev/nbd0"
+TARGET_DISK="/dev/nbd3"
 
 # ③ EFI 分区与根分区的设备名（脚本会在此盘上新建第 1、2 分区）
 #    nbd / NVMe / loop 这类"设备名以数字结尾"的盘，分区名要带 p：
 #      /dev/nbd0p1、/dev/nbd0p2
 #    普通 sda/sdb/vda 这类"以字母结尾"的盘才是 /dev/sdb1、/dev/sdb2
 #    注意：nbd 写入分区表后内核常不自动生成分区节点，脚本里已加显式重读兜底
-EFI_PART="/dev/nbd0p1"              # EFI 系统分区（FAT32，挂到 /boot/efi）
-ROOT_PART="/dev/nbd0p2"             # 根分区（ext4，挂到 /）
+EFI_PART="/dev/nbd3p1"              # EFI 系统分区（FAT32，挂到 /boot/efi）
+ROOT_PART="/dev/nbd3p2"             # 根分区（ext4，挂到 /）
 
 # ④ EFI 系统分区大小（MiB），建议 512，一般不用改
 EFI_SIZE_MB=512

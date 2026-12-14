@@ -16,6 +16,7 @@
 | 终端中文豆腐块 / 选择 Live 语言 | 语言 | [A](#a-命名与架构) |
 | mkarchiso 不能两阶段开发 | 架构 | [A](#a-命名与架构) |
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
+| 直接跑 `test/*.sh` 报 `/bin/bash^M: 错误的解释器` | CRLF 行尾 | [B](#b-工作区) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
 | 所有包 `target not found`（Windows 共享目录构建） | CRLF 行尾 | [C](#c-rootfs-构建) |
 | 手动装 lightdm 后服务秒退、`start-limit-hit`、无 greeter | rootfs | [C](#c-rootfs-构建) |
@@ -59,7 +60,7 @@
 ## B. 工作区
 
 - 本仓库**没有 `.gitignore`**：提交前人工避开 `new_building_os/`、`work/`、`dist/`、`pacman-cache/`、`*.iso`、`*.sha256`。
-- 权限位 / CRLF 交给 `make fix-perms`；不要手工 chmod 所有文件。
+- 权限位 / CRLF 交给 `make fix-perms`；不要手工 chmod 所有文件。**`test/*.sh` 也在覆盖范围内**：Windows 上 `core.autocrlf=true` 让工作区 `*.sh` 带 CRLF，直接把仓库拷到 Linux（或经共享目录挂载）再跑 `sudo ./test/install-iso-to-disk.sh`，内核会把 shebang `#!/bin/bash\r` 当成解释器 `/bin/bash^M`，报 `/bin/bash^M: 错误的解释器: 没有那个文件或目录`；经 `sudo` 调用常报 `sudo: 无法执行 '...': 没有那个文件或目录 (os error 2)`——两者都是同一个 `\r` 问题，不是脚本缺失或 bash 未安装。Git 索引里 `*.sh` 都是 `100644`，新机器不跑 `fix-perms` 还会先遇到 Permission denied。临时补救：`sed -i 's/\r$//' test/*.sh && chmod +x test/*.sh`；`sudo bash test/xxx.sh` 也绕不开，bash 同样会把行尾 `\r` 带进参数。
 - `make clean` 保留 `pacman-cache/`：它是下载缓存，删除会拖慢重复构建。
 
 ## C. rootfs 构建
