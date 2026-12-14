@@ -174,6 +174,9 @@ configure_system() {
     mount --bind /proc "$ROOT_MOUNT/proc"
     mount --bind /sys  "$ROOT_MOUNT/sys"
 
+    # heredoc 故意不加引号：需要外层展开 ${KERNEL_PARAMS_EXTRA}。
+    # 其余给 chroot 内 bash / GRUB 用的 $ 变量必须写成 \$，
+    # 否则外层 set -u 会把 $tool / $root / $prefix 当未绑定变量并中断。
     chroot "$ROOT_MOUNT" /bin/bash <<CHROOT_EOF
 set -e
 
@@ -193,8 +196,8 @@ PRESET_EOF
 
 echo "[chroot] 离线自包含检查：确认 grub / efibootmgr / mkinitcpio 都在 rootfs 中"
 for tool in grub-install grub-mkconfig mkinitcpio; do
-    command -v "$tool" >/dev/null 2>&1 || {
-        echo "[chroot] 缺少 $tool，无法离线安装；请用含 grub/efibootmgr 的包清单重建 ISO" >&2
+    command -v "\$tool" >/dev/null 2>&1 || {
+        echo "[chroot] 缺少 \$tool，无法离线安装；请用含 grub/efibootmgr 的包清单重建 ISO" >&2
         exit 1
     }
 done
@@ -229,8 +232,8 @@ grub-mkconfig -o /boot/grub/grub.cfg
 if [[ ! -f /boot/efi/EFI/BOOT/grub.cfg ]]; then
     cat > /boot/efi/EFI/BOOT/grub.cfg <<'GRUBCFG'
 search --no-floppy --file --set=root /boot/grub/grub.cfg
-set prefix=($root)/boot/grub
-configfile $prefix/grub.cfg
+set prefix=(\$root)/boot/grub
+configfile \$prefix/grub.cfg
 GRUBCFG
     echo "[chroot] 已补建 EFI/BOOT/grub.cfg"
 fi
