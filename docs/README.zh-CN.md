@@ -93,4 +93,6 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 - 安装 GNOME 桌面（GDM + liveuser 自动登录、Wayland/X11 坑），见 [docs/gnome-installation.zh-CN.md](gnome-installation.zh-CN.md)。
 - 装完桌面后再次修改 ISO 信息（系统名/版本/卷标/压缩/语言，区分哪些 `make iso` 生效、哪些需重建 rootfs、哪些字段无效），见 [docs/iso-recustomize.zh-CN.md](iso-recustomize.zh-CN.md)。
 - 把生成的 ISO 装到磁盘：解包 rootfs（保留定制）vs 用安装器全新安装、archinstall/Calamares 用法、Manjaro 安装器为何不能直接用，见 [docs/install-your-iso.zh-CN.md](install-your-iso.zh-CN.md)。
+- Calamares（GUI 安装）方案调研：是否需要脚本、网上现成方案对比、arch-mini 两 profile 的适配差异与路线选择，见 [docs/calamares-research.zh-CN.md](calamares-research.zh-CN.md)。
+- 给 ISO 打包 Calamares GUI 安装器（GUI 分区/格式化/挂载/用户密码 + 解包 squashfs + 收尾脚本），含把安装器装进 rootfs 再打 ISO 的完整步骤，见 [docs/calamares-installer.zh-CN.md](calamares-installer.zh-CN.md)；实现在仓库 `calamares/` 目录。
 - 用 SSH 调试 VirtualBox 虚拟机、从 Windows 同步工程目录，见 [docs/vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)（含 openssh 安装、端口转发、scp 同步与属主/嵌套坑）。

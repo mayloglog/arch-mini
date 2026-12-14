@@ -1,0 +1,30 @@
+# Calamares branding component for arch-mini.
+# Only text fields are used so no image assets are required; Calamares
+# falls back to its built-in icons when productLogo/productIcon are empty.
+---
+componentName: "arch-mini"
+title: "arch-mini Installer"
+productName: "arch-mini"
+version: "1.0"
+versionName: "1.0"
+shortProductName: "arch-mini"
+shortVersion: "1.0"
+shortVersionName: "1.0"
+productLogo: ""
+productIcon: ""
+productSlogan: "A minimal Arch Linux / Manjaro live system"
+description: "Install arch-mini to disk with Calamares."
+webSite: "https://github.com/arch-mini"
+
+# Labels on the main installer buttons.
+strings:
+  show: "Install"
+  next: "Next"
+  back: "Back"
+  cancel: "Cancel"
+  done: "Done"
+
+style:
+  sidebarBackground: "#232629"
+  sidebarText: "#ffffff"
+  sidebarTextSelect: "#3daee9"

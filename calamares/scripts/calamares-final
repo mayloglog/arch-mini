@@ -1,0 +1,112 @@
+#!/bin/bash
+# Calamares shellprocess @final -- runs CHROOTED in the target system after
+# unpackfs. It converts the copied arch-mini Live rootfs into a normal,
+# disk-bootable system. Mirrors test/install-iso-to-disk.sh but is non-
+# interactive (the username comes from Calamares, the password from users).
+#
+# Usage: calamares-final <username>
+set -euo pipefail
+TARGET_USER="${1:-}"
+
+log() { printf '[arch-mini final] %s\n' "$*"; }
+die() { printf '[arch-mini final] ERROR: %s\n' "$*" >&2; exit 1; }
+
+log "turning Live rootfs into a disk system (user: ${TARGET_USER:-none})"
+
+# Chroot sanity: Calamares binds /dev /proc /sys, but be defensive.
+mountpoint -q /dev  || mount -t devtmpfs devtmpfs /dev   2>/dev/null || true
+mountpoint -q /proc || mount -t proc proc /proc           2>/dev/null || true
+mountpoint -q /sys  || mount -t sysfs sys /sys            2>/dev/null || true
+
+# 1. Drop the Live-only archiso hook from the initramfs config.
+log "removing archiso hook"
+if grep -qE '(^|[[:space:]])archiso([[:space:]]|\))' /etc/mkinitcpio.conf; then
+    sed -i -E 's/[[:space:]]+archiso([[:space:]]*\))/\1/' /etc/mkinitcpio.conf
+fi
+grep -qE '(^|[[:space:]])archiso([[:space:]]|\))' /etc/mkinitcpio.conf && \
+    die "failed to remove archiso hook from /etc/mkinitcpio.conf"
+
+# 2. Regular linux preset (archlinux: vmlinuz-linux; manjaro: vmlinuz-<kver>).
+KERNEL="$(find /boot -maxdepth 1 -type f -name 'vmlinuz*' ! -name '*fallback*' | head -1)"
+[[ -n "$KERNEL" ]] || die "no kernel found in /boot"
+log "kernel: $KERNEL"
+rm -f /etc/mkinitcpio.d/archiso.preset
+cat > /etc/mkinitcpio.d/linux.preset <<EOF
+PRESETS=('default')
+ALL_config='/etc/mkinitcpio.conf'
+ALL_kver='$KERNEL'
+default_image='/boot/initramfs-linux.img'
+EOF
+
+# 3. Rebuild initramfs without the archiso hook.
+command -v mkinitcpio >/dev/null || die "mkinitcpio missing in rootfs"
+log "rebuilding initramfs"
+mkinitcpio -p linux
+
+# 4. Bootloader: UEFI removable fallback (works in VBox without NVRAM entries).
+command -v grub-install >/dev/null || die "grub missing in rootfs (add grub to packages.x86_64)"
+command -v grub-mkconfig >/dev/null || die "grub-mkconfig missing in rootfs"
+if [[ -d /sys/firmware/efi ]]; then
+    [[ -d /boot/efi ]] || die "/boot/efi not mounted (assign an EFI mount point in the partitioner)"
+    log "installing UEFI GRUB (--removable fallback)"
+    grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck
+    if [[ ! -f /boot/efi/EFI/BOOT/BOOTX64.EFI && -f /boot/efi/EFI/BOOT/grubx64.efi ]]; then
+        cp /boot/efi/EFI/BOOT/grubx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI
+    fi
+    [[ -f /boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die "EFI/BOOT/BOOTX64.EFI missing after grub-install"
+else
+    # BIOS: need a boot partition flagged bios_grub for gpt, or MBR for msdos.
+    BOOT_DISK="$(findmnt -n -o SOURCE / | sed -E 's/[0-9]+$//')"
+    log "installing BIOS GRUB to $BOOT_DISK"
+    grub-install --target=i386-pc --recheck "$BOOT_DISK"
+fi
+
+# Strip Live-only parameters from the kernel command line.
+if [[ -f /etc/default/grub ]]; then
+    sed -i 's/^#\?GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet"/' /etc/default/grub
+fi
+grub-mkconfig -o /boot/grub/grub.cfg
+
+# 5. Security: live root had an empty password + pam nullok + PermitRootLogin.
+# Lock root and remove nullok; the GUI-created user sudoes via wheel.
+log "locking root, removing pam nullok"
+passwd -l root 2>/dev/null || true
+grep -rl 'nullok' /etc/pam.d 2>/dev/null | while read -r f; do
+    sed -i 's/[[:space:]]*nullok_secure//g; s/[[:space:]]*nullok//g' "$f"
+done
+SSHD_CONFIG="/etc/ssh/sshd_config"
+if [[ -f "$SSHD_CONFIG" ]]; then
+    sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]].*/PermitRootLogin prohibit-password/' "$SSHD_CONFIG"
+fi
+
+# 6. Disable the Live-only create-liveuser service and autologin.
+log "disabling liveuser autologin"
+systemctl disable --now create-liveuser.service 2>/dev/null || true
+rm -f /etc/sudoers.d/liveuser
+if [[ -d /etc/lightdm/lightdm.conf.d ]]; then
+    rm -f /etc/lightdm/lightdm.conf.d/99-autologin.conf
+    if [[ -n "$TARGET_USER" ]]; then
+        cat > /etc/lightdm/lightdm.conf.d/99-autologin.conf <<EOF
+[Seat:*]
+autologin-user=$TARGET_USER
+autologin-user-timeout=0
+EOF
+    fi
+fi
+
+# 7. Network: keep NetworkManager in charge (Live switched away from networkd).
+log "ensuring NetworkManager, disabling systemd-networkd"
+systemctl enable NetworkManager.service 2>/dev/null || true
+systemctl disable systemd-networkd.service 2>/dev/null || true
+rm -f /etc/systemd/network/20-wired.network
+
+# 8. Locale: GUI locale job already wrote the target; keep zh_CN if present.
+if grep -q '^LANG=' /etc/locale.conf 2>/dev/null; then
+    log "locale: $(grep '^LANG=' /etc/locale.conf)"
+fi
+
+# 9. fstab: Calamares fstab module writes it; verify it is non-empty.
+[[ -s /etc/fstab ]] || die "/etc/fstab is empty (check the fstab module)"
+
+log "done: system is ready to boot from disk"
+exit 0

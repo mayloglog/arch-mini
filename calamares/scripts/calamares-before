@@ -1,0 +1,17 @@
+#!/bin/bash
+# Calamares shellprocess @before -- runs in the LIVE system (dontChroot:true),
+# after partition+mount, before unpackfs. Do NOT unmount the ISO or the
+# squashfs: unpackfs still needs /run/archiso/bootmnt.
+set -u
+log() { printf '[arch-mini before] %s\n' "$*"; }
+
+log "preparing live environment for install"
+
+# Stop the live-user auto-creation and autologin services so they cannot
+# interfere while Calamares creates the real user in the target.
+systemctl stop create-liveuser.service 2>/dev/null || true
+systemctl stop lightdm.service 2>/dev/null || true
+
+# Calamares mounts the target at its own rootMountPoint; nothing else needed.
+log "done (target will be populated by unpackfs)"
+exit 0
