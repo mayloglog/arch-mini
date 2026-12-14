@@ -186,6 +186,25 @@ systemctl enable lightdm.service
 systemctl set-default graphical.target
 ```
 
+图形登录后需要一个普通用户（不建议直接用 root 登录 greeter）。新建用户并设密码（把 `a` 换成你想要的用户名）：
+
+```
+useradd -m a
+passwd a
+```
+
+**`passwd` 后面跟的是用户名，不是密码**：想给 `a` 设密码必须写 `passwd a`，然后按提示输入两次密码（屏幕不回显字符，属正常）。如果写成 `passwd 1`，`passwd` 会把 `1` 当用户名，报 `passwd: Provided user name is not a valid name`（用户名也不能是纯数字）；若只是想把密码设成 `1`，正确做法是 `passwd a` 后在两个提示里都输入 `1`。可用 `id a` 确认用户已建好。
+
+新建用户默认**不能 sudo**：Arch 的 `/etc/sudoers` 里 `%wheel` 那行是注释掉的，只 `useradd` 会出现 `a 未出现在 sudoers 文件中`。以 root 执行下面三条无引号短命令，然后**退出重新登录**让组信息生效：
+
+```
+usermod -aG wheel a
+sed -i /^#.*wheel/s/^#// /etc/sudoers
+visudo -c
+```
+
+`visudo -c` 显示 OK 后，`sudo pacman -Syu` 即可用。若暂时不想配置 sudo，直接 `su -` 切到 root 操作也行。
+
 - 适用对象是**已装到磁盘的系统**（如 `test/install-iso-to-disk.sh` 装出来的 VDI）；在 Live ISO 里执行重启后会丢失，属正常现象。
 - 这套是标准做法，有登录界面、支持多用户切换；`set-default graphical.target` 必须执行，否则开机仍停在 tty。
 - 需要免密自动登录时，再编辑 `/etc/lightdm/lightdm.conf` 的 `[Seat:*]` 段加 `autologin-user=<用户名>` 与 `autologin-user-timeout=0`。

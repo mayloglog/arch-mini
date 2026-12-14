@@ -6,7 +6,11 @@ cd "$SCRIPT_DIR" || exit 1
 source ./shared.sh
 
 ARGS="$SCRIPT_DIR/args.sh"
-get_val() { grep -E "^export $1=" "$ARGS" | tail -1 | sed -E 's/^[^=]*=//; s/^"//; s/"$//'; }
+# Read the saved value from args.sh as a shell would: the file stores defaults
+# like "${ISO_LABEL:-ARCH_MINI}", so plain grep/sed would show that expression
+# literally in whiptail and fail validation. Source in a subshell with the key
+# unset so "${KEY:-default}" resolves to its default instead of an env override.
+get_val() { ( unset "$1"; source "$ARGS" >/dev/null 2>&1; printf '%s' "${!1}" ); }
 set_val() {
     local key="$1" val="$2" file_tmp="$ARGS.tmp"
     awk -v key="$key" -v val="$val" '

@@ -17,6 +17,8 @@
 | mkarchiso 不能两阶段开发 | 架构 | [A](#a-命名与架构) |
 | 误提交构建产物 | 工作区 | [B](#b-工作区) |
 | 直接跑 `test/*.sh` 报 `/bin/bash^M: 错误的解释器` | CRLF 行尾 | [B](#b-工作区) |
+| `test/*.sh` heredoc 报 `root: 未绑定的变量` | 脚本 | [G](#g-ssh-与脚本调试) |
+| SSH 密码正确却报 `Permission denied` | SSH | [G](#g-ssh-与脚本调试) |
 | pacstrap/presets 不生效、无登录提示 | rootfs | [C](#c-rootfs-构建) |
 | 所有包 `target not found`（Windows 共享目录构建） | CRLF 行尾 | [C](#c-rootfs-构建) |
 | 手动装 lightdm 后服务秒退、`start-limit-hit`、无 greeter | rootfs | [C](#c-rootfs-构建) |
@@ -154,6 +156,21 @@
 - **`mksquashfs` 的 `-Xdict-size` 不能用于 zstd**：默认压缩已改为 xz；zstd 只接受 `-Xcompression-level`，遇到 `-Xdict-size 100%` 会直接 `Unrecognised compressor option` 并退出。`make_squashfs()` 只保留通用的 `-b 1M`，因此 xz/zstd/gzip/lzo 都能用；换压缩算法时也要先确认选项是否被支持。
 - **xorriso 报 `Access to file is not allowed` / Grafting failed**：mkinitcpio 用 mktemp 生成 initramfs（mode 0600、root 所有），`copy_kernel()` 又用 `sudo cp` 保留该权限，而 xorriso 以普通 `builder` 用户运行，读不到 `/boot/*/initramfs.img`。`pack_iso()` 调 xorriso 前已加 `sudo chmod -R a+rX "$WORK_DIR/iso-root"` 统一修正可读权限；删掉会在 CI 里复现此错。
 - **日志里几类告警不阻断**：`archlinux-keyring` 安装时的 `There is no secret key available to sign with`、mkinitcpio 的 `failed to detect root filesystem`（`autodetect` hook）、`mksquashfs` 的 `Unrecognised xattr prefix system.posix_acl_*` 都只打印警告；对应步骤仍显示 `[ OK ]`。不要把它们当成构建失败原因。
+
+## G. SSH 与脚本调试
+
+- **`test/install-iso-to-disk.sh` 的 chroot heredoc 里的 `$` 不能照搬**：`<<CHROOT_EOF` 故意不加引号，只为让外层展开 `${KERNEL_PARAMS_EXTRA}`；外层有 `set -u`，正文里其余 `$` 必须写成 `\$`。曾因给 GRUB 配置用的 `$root` / `$prefix` 未转义，报 `行 177: root: 未绑定的变量` 中断（错误行号归到 heredoc 起始命令）；`$tool` 也会被外层循环残留值替换，使 chroot 内的工具校验循环失效。脚本已修并加注释，改这段时别把转义删掉。
+- **SSH 密码正确却报 `Permission denied`**：看 `sshd -T` 的**生效值**，不是文件里写了什么。现场 `passwd -S root` 为 `P`、`systemctl is-active sshd` 为 `active`，但生效配置仍是 `PermitRootLogin prohibit-password`，root 密码被拒，Windows 端最后显示 `Permission denied (publickey).`。用无引号短命令修（VBox 控制台逐字输入不会因中文输入法把直引号变弯引号而卡住）：
+
+  ```bash
+  sed -i /PermitRootLogin/d /etc/ssh/sshd_config
+  echo PermitRootLogin yes >>/etc/ssh/sshd_config
+  systemctl restart sshd
+  sshd -T | grep -i permitrootlogin    # 必须显示 permitrootlogin yes
+  ```
+
+  若仍是 `prohibit-password`，用 `grep -r RootLogin /etc/ssh` 找 `/etc/ssh/sshd_config.d/*.conf` 里的覆盖项，同样删掉。完整判定顺序见 [vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md) 第 2.1 节。
+- **VBox 端口以转发规则为准**：文档示例常用 2222，本次规则实际是 2221；连错端口会连到别的 SSH 服务，同样报密码错误。host key 每次启动都变是 `mods/99-cleanup-mod` 主动删掉 host key 让每次重新生成的结果，属正常，不是故障。
 
 ## 交接检查清单
 

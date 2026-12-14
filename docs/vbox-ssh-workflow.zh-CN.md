@@ -11,25 +11,19 @@ Arch 的包名是 `openssh`，服务名是 `sshd`：
 ```bash
 pacman -S openssh
 passwd root                                   # root 默认空密码，SSH 不接受空密码登录，先设一个
-sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+# 下面两条故意不用引号：VBox 控制台逐字输入时，中文输入法容易把直引号转成弯引号。
+# 先删掉所有 PermitRootLogin 行（含注释行），再追加唯一的生效行。
+sed -i /PermitRootLogin/d /etc/ssh/sshd_config
+echo PermitRootLogin yes >>/etc/ssh/sshd_config
 systemctl enable --now sshd
 systemctl is-active sshd                      # 应输出 active
-ip addr show                                  # NAT 模式通常是 10.0.2.15
+sshd -T | grep -i permitrootlogin             # 必须显示 permitrootlogin yes
+ip addr show                                  # 本次实测是 10.10.2.15
 ```
 
-**输入法坑**：上面 `sed` 那条含单引号，中文输入法可能把直引号 `'` 转成弯引号，导致 bash 停在 `>` 续行提示符等你补引号。此时按 **Ctrl+C** 脱困，改用无引号写法：
+**为什么不再用长 `sed`**：`sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config` 在 VBox 控制台很难逐字输对（`\?`、引号、大小写），中文输入法还会把 `'` 变成弯引号，导致 bash 停在 `>` 等你补引号（按 **Ctrl+C** 脱困）。上面的「删行 + 追加」两条都是无引号短命令，更稳。注意 OpenSSH 取**第一个**生效值，所以必须先删旧行再追加；只追加不删，可能被前面的行压过。
 
-```bash
-echo PermitRootLogin yes >> /etc/ssh/sshd_config
-grep PermitRootLogin /etc/ssh/sshd_config
-systemctl restart sshd
-```
-
-Arch 默认配置里 `PermitRootLogin` 那行是被注释的（`#PermitRootLogin prohibit-password`），所以追加的新行会生效。若 `grep` 显示还有一条未注释的 `prohibit-password`（sshd 取第一个生效值），用无引号 `sed` 改：
-
-```bash
-sed -i s/^PermitRootLogin.*/PermitRootLogin\ yes/ /etc/ssh/sshd_config
-```
+**生效值才是真值**：`sshd -T` 显示的是 sshd 实际采用的配置。本次现场 `passwd -S root` 为 `P`（密码已设）、`systemctl is-active sshd` 为 `active`，但 `sshd -T | grep pass` 仍是 `PermitRootLogin prohibit-password`，所以密码再对也登不上，Windows 端最后显示 `Permission denied (publickey).`。若执行上面两条后验证仍是 `prohibit-password`，用 `grep -r RootLogin /etc/ssh` 找 `/etc/ssh/sshd_config.d/*.conf` 里的覆盖项并同样删掉。
 
 ## 2. VirtualBox 端口转发设置
 
@@ -40,8 +34,8 @@ sed -i s/^PermitRootLogin.*/PermitRootLogin\ yes/ /etc/ssh/sshd_config
 | 名称 | `ssh` |
 | 协议 | TCP |
 | 主机 IP | `127.0.0.1` |
-| 主机端口 | `2222` |
-| 子系统 IP | `10.0.2.15`（留空也行） |
+| 主机端口 | `2222`（示例；本次实测规则是 `2221`，以 VBox 里实际填的值为准） |
+| 子系统 IP | `10.0.2.15`（本次实测 `10.10.2.15`；留空也行） |
 | 子系统端口 | `22` |
 
 **命令行**（Windows 宿主的 PowerShell / CMD，把 `VM名称` 换成实际名字）：
@@ -59,6 +53,16 @@ ssh -p 2222 root@127.0.0.1
 ```
 
 首次连接输入 `yes` 接受指纹，再输 root 密码即可。
+
+### 2.1 登录失败快速判定（本次踩坑记录）
+
+按这个顺序查，不要一上来就怀疑密码：
+
+1. **端口**：以 VBox 转发规则为准。本次规则主机端口是 **2221**，文档示例的 2222 不是本例；先连 2222 会落到别的 SSH 服务，报的还是「密码错误」。正确命令：`ssh -p 2221 root@127.0.0.1`。
+2. **密码本身**：`passwd -S root` 应为 `P`；在控制台用 SSH 里输入的那个密码跑 `su - root`，能进去才说明密码一致。
+3. **sshd 生效配置**：`sshd -T | grep -i permitrootlogin` 必须显示 `permitrootlogin yes`；`prohibit-password` 会直接拒绝 root 密码。改法见第 1 节的无引号短命令。
+4. **认证日志**：失败一次后执行 `journalctl -u sshd -n 10`（进入分页按 `q` 退出）。`Failed password` 是密码/服务不对，`User root not allowed` 是配置问题，`invalid user` 是连错机器。
+5. **host key 变化**：每次启动都会变（`mods/99-cleanup-mod` 删掉 host key 让 openssh 重新生成），不是故障，照常输 `yes` 接受。
 
 ## 3. 从 Windows 同步工程到虚拟机
 
@@ -120,7 +124,7 @@ certutil -hashfile arch-base-1.0.0-2612131425-x86_64.iso SHA256
 
 ## 5. 同步时的四个坑
 
-1. **地址/端口**：按端口转发配置，Windows 侧应连 `root@127.0.0.1 -p 2222`；`10.0.2.15` 是 NAT 内虚拟机地址，宿主通常直连不到。scp 端口用大写 `-P`。
+1. **地址/端口**：按端口转发配置，Windows 侧应连 `root@127.0.0.1 -p <主机端口>`；示例用 2222，本次实测规则是 **2221**，以 VBox 里实际填的值为准。`10.0.2.15`（本次是 `10.10.2.15`）是 NAT 内虚拟机地址，宿主通常直连不到。scp 端口用大写 `-P`。
 2. **文件属主**：scp 以 root 写入后属主是 root，普通用户执行 `make fix-perms` 里的 `sed -i` 会因权限失败，需先 `chown -R a:a`。或者干脆用 root 直接 `bash build.sh`（`build.sh` 的 `need_sudo()` 在 uid=0 时把 `SUDO` 置空，支持 root 构建，只有 makefile 的 `bootstrap` 目标拒绝 root）。
 3. **旧构建产物不会被删**：scp 只覆盖同名文件，不会删除目标里多余的目录。上次失败留下的 `new_building_os/` 仍在，所以复制后必须 `make clean && make`，确保按新包清单和 mods 重建。
 4. **`scp -r` 嵌套**：若 `/mnt/D/arch-mini` 已存在，某些 scp 实现会复制成 `/mnt/D/arch-mini/arch-mini`。稳妥做法是推送前先删旧目录——**前提是 `/mnt/D` 不是映射回 Windows 的共享文件夹**，否则 `rm -rf` 会删掉 Windows 上的源工程。稳妥流程：
