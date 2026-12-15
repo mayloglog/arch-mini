@@ -1,7 +1,7 @@
 # 在 arch-mini Live ISO 中安装 XFCE 与中文字体
 
 > 适用对象：在 VirtualBox / QEMU 中启动 arch-mini 基础 ISO 后，想临时获得图形桌面与中文显示的用户；以及需要把桌面固化进 ISO 的定制者。
-> 本文记录的都是实际踩过的坑，命令均在当前 ISO（root 空密码登录、systemd-networkd 自动配网）中验证过思路。
+> 本文记录的都是实际踩过的坑，命令均在当前 ISO（root 密码 `root`、systemd-networkd 自动配网）中验证过思路。
 
 ## 1. 先理清两种目标
 
@@ -14,7 +14,7 @@
 
 ## 2. 前置条件
 
-- **root 登录**：ISO 的 `root` 密码为空，登录后就是 root。Arch 里不需要 `sudo`，命令前不要加。
+- **root 登录**：ISO 的 `root` 密码默认为 **`root`**（`mods/02-ssh-mod` 构建时设置，也用于 SSH 登录），登录后就是 root。基础 ISO 没有 `sudo`，命令前不要加。
 - **网络**：新构建的 ISO 由 `systemd-networkd` + `/etc/systemd/network/20-wired.network`（`DHCP=yes`）自动拿 IP 和 DNS。先验证：
 
   ```
@@ -40,9 +40,9 @@
 
 ### 假如你拉取的源是 manjaro
 
-上面"root 空密码、无需 sudo"是按 **archlinux** profile 的默认行为写的。如果你的 ISO 是用 `TARGET_DISTRO=manjaro` 构建的（走 `profiles/manjaro/` 的仓库），有几处必须先改，否则会一路踩坑：
+上面"以 root 登录、无需 sudo"是按本仓库 ISO 的默认行为写的。如果你的 ISO 是用 `TARGET_DISTRO=manjaro` 构建的（走 `profiles/manjaro/` 的仓库），有几处差异要注意：
 
-**1. 用户/权限模型不同（最易踩）**：Manjaro 没有"空密码 root 直接登录"这回事，默认是有密码的普通用户 + `sudo`。本文所有命令都要加 `sudo`（或先 `su -` 切 root）。第 7 节建用户设空密码时，还要确认 PAM 已开 `nullok`，否则空密码登录被拒。
+**1. 用户/权限模型**：本项目的 ISO 无论 arch 还是 manjaro profile，构建时都由 `mods/02-ssh-mod` 把 root 密码设为 `root`、SSH 允许 root 密码登录，所以两个 profile 都能直接用 `root`/`root` 登录并以 root 执行（不涉及 sudo）。但上游 Manjaro 发行版的习惯是"密码普通用户 + `sudo`"、并没有空密码 root；若你用的是官方 Manjaro 装出的系统而非本仓库 ISO，本文命令要加 `sudo`（或先 `su -` 切 root）。第 7 节给新建用户设空密码时，仍要确认 PAM 已开 `nullok`，否则空密码登录被拒。
 
 **2. 换源用 pacman-mirrors，别用 reflector**：Manjaro 镜像带的是自己的分支仓库，绝对不能套用 Arch 的 mirrorlist 或 reflector（会把库替换成 Arch 版、依赖断裂）。改源用：
 
@@ -288,3 +288,75 @@ fontconfig
 - [ ] `ls -l /usr/bin/X` 存在
 - [ ] `echo 'exec startxfce4' > ~/.xinitrc` 后 `startx` 进入桌面
 - [ ] 桌面里中文正常显示
+
+## 快速安装命令合集（整段复制，一次回车）
+
+如果你已确认网络可用、且是在 **chroot 内**（`make chroot` 进去后，或 `arch-chroot` 进磁盘系统），把下面**整个代码块**全选复制、粘贴到提示符后按一次回车即可。它依次完成：装包 → 切 NetworkManager → 建开机自动创建的 liveuser → 配 LightDM 自动登录 → 启用图形启动。所有步骤幂等，重跑安全。
+
+- 代码块用 `bash <<'EOF'` 包住：粘贴后 bash 会一次性执行里面全部命令，中途无需再按键。
+- **复制粘贴不经过输入法**，代码里的引号、`[Seat:*]` / `[Autologin]` / `[daemon]` 里的 `*` 等不会被转成全角，放心整段贴；若习惯在 VBox 控制台逐字手敲，则改用正文的无引号短命令。
+- 核心包装不上会**立即停**（`set -e`），方便定位。
+- 这套是 LightDM + liveuser 自动登录，比正文第 7 节的手动建用户更适合 Live ISO；XFCE 会话名以本机 `ls /usr/share/xsessions/` 为准（可能是 `xfce.desktop`）。
+
+```
+bash <<'EOF'
+set -e
+
+# 1) 核心包（Arch 与 Manjaro 通用；Manjaro 请先在普通系统里 sudo pacman -Syu）
+pacman -S --noconfirm xorg-server xorg-xinit
+pacman -S --noconfirm xfce4
+pacman -S --noconfirm lightdm lightdm-gtk-greeter
+pacman -S --noconfirm networkmanager network-manager-applet
+fc-cache -fv
+
+# 2) 网络管理交给 NetworkManager（桌面网络面板需要）
+systemctl enable NetworkManager.service
+systemctl disable systemd-networkd.service || true
+rm -f /etc/systemd/network/20-wired.network
+
+# 3) 开机自动创建 liveuser（幂等，不固化用户进 ISO）
+cat > /usr/local/bin/create-liveuser <<'CL'
+#!/bin/bash
+id liveuser >/dev/null 2>&1 && exit 0
+useradd -m -s /bin/bash liveuser
+passwd -d liveuser
+usermod -aG wheel,audio,video,network,storage liveuser
+echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/liveuser
+chmod 440 /etc/sudoers.d/liveuser
+CL
+chmod +x /usr/local/bin/create-liveuser
+
+cat > /etc/systemd/system/create-liveuser.service <<'SV'
+[Unit]
+Description=Create liveuser for Live desktop autologin
+Before=lightdm.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/create-liveuser
+[Install]
+WantedBy=multi-user.target
+SV
+
+# 4) LightDM 自动登录 + 图形启动
+mkdir -p /etc/lightdm/lightdm.conf.d
+cat > /etc/lightdm/lightdm.conf.d/99-autologin.conf <<'LD'
+[Seat:*]
+autologin-user=liveuser
+autologin-user-timeout=0
+LD
+systemctl daemon-reload
+systemctl enable create-liveuser.service
+systemctl enable lightdm.service
+systemctl set-default graphical.target
+
+# 5) 验证
+ls /usr/share/xsessions/
+systemctl is-active lightdm.service
+echo "=== Desktop ready. Type 'exit', then run 'make iso' (or reboot). ==="
+EOF
+```
+
+若粘贴后报 `$'\r': command not found` 或 `set: -\r 无效选项`，说明剪贴板带进了 Windows 的 CRLF 行尾：把命令逐行手敲（用正文短命令），或先执行 `printf %s "$(cat)" | sed 's/\r$//'` 处理后重试。这是 Windows 复制到 Linux 终端的通用坑，与脚本无关。
+
+若你的 ISO 是**从 SSH 连进去的磁盘系统**而非 chroot，且已按装盘流程锁定 root、改用普通用户，就把每处 `pacman -S` 和 `systemctl` 前加 `sudo`；本仓库 ISO 的 Live 环境默认 root 密码为 `root`，直接用 root 即可，不用加。

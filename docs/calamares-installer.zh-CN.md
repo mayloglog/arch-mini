@@ -38,7 +38,7 @@ calamares/
 1. 去掉 `/etc/mkinitcpio.conf` 里的 `archiso` hook（否则换 Root 失败，见 [PITFALLS](PITFALLS.zh-CN.md)）。
 2. 删 `archiso.preset`、生成常规 `linux.preset`，按真实内核（`vmlinuz-linux` 或 manjaro 的 `vmlinuz-<kver>`）重建 initramfs。
 3. 装 UEFI GRUB（用 `--removable` 生成固件通用 fallback `EFI/BOOT/BOOTX64.EFI`，兼容 VBox）；BIOS 下走 `i386-pc`。清理 Live 内核参数。
-4. 安全加固：`passwd -l root` 锁定 root，移除 PAM 的 `nullok`，`PermitRootLogin prohibit-password`（Live ISO 的 root 空密码仅用于调试，绝不能带进磁盘系统）。
+4. 安全加固：`passwd -l root` 锁定 root，移除 PAM 的 `nullok`，`PermitRootLogin prohibit-password`（Live ISO 的默认 `root`/`root` 仅供调试，绝不能带进磁盘系统）。
 5. 停并禁用 `create-liveuser.service`、删 liveuser 的 sudoers；把 LightDM 自动登录用户改成 GUI 创建的用户。
 6. 确保 `NetworkManager` enabled、`systemd-networkd` disabled，删 `20-wired.network`（与 Cinnamon 文档坑 7 一致）。
 7. 校验 `/etc/fstab` 非空（由 Calamares fstab 模块按 UUID 生成）。
@@ -175,7 +175,7 @@ whoami                                       # GUI 创建的用户
 - **模块名随版本增删**：`settings.conf` 里的 `networkcfg` / `services-systemd` / `hwclock` 等在不同 Calamares 版本可能改名。若启动报“module not found”，用 `calamares -d` 看 Modules 页，删掉缺失模块即可（不影响核心流程）。
 - **`unpackfs` 路径**：写死为 `/run/archiso/bootmnt/arch/boot/x86_64/airootfs.sfs`（arch-mini 实际布局）。若构建流程改了 `archisobasedir` 或安装目录，需同步改 `modules/unpackfs.conf`。
 - **路线甲的固有限制**：解包 squashfs 装出的系统不受 ArchWiki “受支持安装方法” 背书；内核无包管理记录，`pacman -Syu` 升内核时需留意（见调研报告路线甲缺点）。若要长期交付，按调研报告路线乙改为 pacstrap 全新安装。
-- **root 空密码**：Live ISO 的 root 空密码仅用于 SSH 调试；`calamares-final` 已锁定 root 并移除 `nullok`，安装后的磁盘系统不能用空密码 root 登录，请用 GUI 用户的 sudo。
+- **root 默认密码**：Live ISO 的 root 密码默认 `root`、仅供 SSH 调试；`calamares-final` 已锁定 root 并移除 `nullok`，安装后的磁盘系统不能用默认密码的 root 登录，请用 GUI 用户的 sudo。
 
 ---
 

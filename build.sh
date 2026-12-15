@@ -67,6 +67,49 @@ sanitize_pacman_conf() {
 
 is_manjaro() { [[ "$TARGET_DISTRO" == "manjaro" ]]; }
 
+# Return the path to a Manjaro mirrorlist rewritten for the selected branch.
+# Manjaro lays repos out as /manjaro/<branch>/$repo/$arch; the profile ships a
+# stable list, so for testing/unstable we derive a branch-specific copy in
+# $WORK_DIR. For stable (the default) the original profile file is returned.
+# This feeds both pacstrap (via make_bootstrap_conf) and the installed rootfs.
+manjaro_mirrorlist_path() {
+    local src="$PROFILE_DIR/mirrorlist"
+    local branch="${MANJARO_BRANCH:-stable}"
+    [[ -f "$src" ]] || { print_error "Missing Manjaro mirrorlist: $src"; exit 1; }
+    if [[ "$branch" == "stable" ]]; then
+        printf '%s' "$src"
+        return 0
+    fi
+    mkdir -p "$WORK_DIR"
+    local out="$WORK_DIR/mirrorlist-manjaro-$branch"
+    # Match the branch segment wherever it appears in the URL path: most
+    # mirrors use /manjaro/<branch>/ but the official one uses /<branch>/.
+    sed -e "s#/\(stable-staging\|stable\|testing\|unstable\)/#/$branch/#g" \
+        -e "s|Manjaro stable mirrorlist|Manjaro $branch mirrorlist|g" \
+        "$src" > "$out"
+    printf '%s' "$out"
+}
+
+# Force the branch of every mirrorlist inside the built rootfs to
+# MANJARO_BRANCH. Called from apply_mods so it ALSO fixes a reused rootfs and
+# overrides whatever branch pacman-mirrors wrote during in-chroot ranking.
+# Idempotent for stable. No-op for Arch (which has no branch concept).
+sync_manjaro_branch() {
+    is_manjaro || return 0
+    local branch="${MANJARO_BRANCH:-stable}"
+    local ml="$BUILD_ROOT/etc/pacman.d/mirrorlist"
+    if [[ -f "$ml" ]]; then
+        $SUDO sed -i -E "s#/(stable-staging|stable|testing|unstable)/#/$branch/#g" "$ml" 2>/dev/null || true
+    fi
+    # Keep pacman-mirrors' own config in sync so future in-guest generations
+    # (and the shipped system) stay on the same branch.
+    local pmc="$BUILD_ROOT/etc/pacman-mirrors.conf"
+    if [[ -f "$pmc" ]]; then
+        $SUDO sed -i -E "s#^[[:space:]]*Branch[[:space:]]*=.*#Branch = $branch#" "$pmc" 2>/dev/null || true
+    fi
+    print_info "Manjaro branch set to '$branch' in rootfs mirrorlist"
+}
+
 # Build the pacstrap-time pacman.conf. For Manjaro the profile ships its own
 # mirrorlist (profiles/manjaro/mirrorlist) pointing at manjaro/stable/$repo/$arch;
 # we rewrite every "Include = /etc/pacman.d/mirrorlist" to that absolute path so
@@ -77,7 +120,8 @@ is_manjaro() { [[ "$TARGET_DISTRO" == "manjaro" ]]; }
 make_bootstrap_conf() {
     local src="$1" dst="$2"
     if is_manjaro; then
-        local mirror="$PROFILE_DIR/mirrorlist"
+        local mirror
+        mirror="$(manjaro_mirrorlist_path)"
         [[ -f "$mirror" ]] || { print_error "Missing Manjaro mirrorlist: $mirror"; exit 1; }
         # Signature checks MUST be fully off for this bootstrap. pacstrap runs
         # pacman as the HOST, so it verifies with the host's /etc/pacman.d/gnupg
@@ -412,6 +456,10 @@ rank_mirrors_in_chroot() {
     [[ "${MIRROR_RANK:-1}" == "1" ]] || { print_info "Mirror ranking skipped (MIRROR_RANK=0)"; return 0; }
     local region="${MIRROR_REGION:-China}" ranker="reflector"
     is_manjaro && ranker="pacman-mirrors"
+    # pacman-mirrors regenerates the mirrorlist from its own config, whose
+    # Branch defaults to stable. Pin it to the chosen branch BEFORE ranking so
+    # an unstable/testing build does not silently fall back to stable paths.
+    local branch="${MANJARO_BRANCH:-stable}"
 
     # A stale resolv.conf symlink from a previous export would leave the
     # chroot offline, so write a real file for the duration of the ranking.
@@ -420,13 +468,15 @@ rank_mirrors_in_chroot() {
 
     local rank_dir="$BUILD_ROOT/root/mirror-rank"
     $SUDO mkdir -p "$rank_dir"
-    local region_q
+    local region_q branch_q
     printf -v region_q '%q' "$region"   # safe even if the custom region has quotes
+    printf -v branch_q '%q' "$branch"
     {
         echo '#!/bin/bash'
         echo 'set -u'
         echo "REGION=$region_q"
         echo "RANKER=$ranker"
+        echo "BRANCH=$branch_q"
         cat <<'EOS'
 command -v "$RANKER" >/dev/null 2>&1 || {
     pacman -Sy --noconfirm --needed "$RANKER" >/dev/null 2>&1 || exit 1
@@ -443,11 +493,20 @@ else
     # `--fasttrack` with `--country`: they are mutually exclusive on current
     # pacman-mirrors ("argument -f/--fasttrack: not allowed with -c/--country")
     # and the conflict silently falls back to the un-ranked profile list.
+    #
+    # Pin the branch LOCALLY, never with `--api --set-branch`: the --api mode
+    # reaches out to repo.manjaro.org and hangs indefinitely on restricted
+    # networks (no timeout), even though sync_manjaro_branch() already rewrote
+    # /etc/pacman-mirrors.conf and the mirrorlist paths locally.
+    # pacman-mirrors --method rank itself probes repo.manjaro.org and can hang
+    # too, so cap it with `timeout`; on failure/timeout the sed below still
+    # fixes the branch on the profile mirrorlist already in place, non-fatal.
     if [ -z "$REGION" ] || [ "$REGION" = all ]; then
-        pacman-mirrors --method rank || exit 1
+        timeout 90 pacman-mirrors --method rank >/dev/null 2>&1 || true
     else
-        pacman-mirrors --method rank --country "$REGION" || exit 1
+        timeout 90 pacman-mirrors --method rank --country "$REGION" >/dev/null 2>&1 || true
     fi
+    sed -i "s#/\(stable-staging\|stable\|testing\|unstable\)/#/$BRANCH/#g" /etc/pacman.d/mirrorlist
 fi
 EOS
     } | $SUDO tee "$rank_dir/run.sh" >/dev/null
@@ -592,8 +651,8 @@ build_rootfs() {
         # pacstrap copies the HOST mirrorlist into the target; on an Arch host
         # that would leave the shipped ISO pointing at Arch repos. Replace it
         # with the profile's Manjaro mirrorlist so in-guest pacman stays Manjaro.
-        $SUDO install -Dm644 "$PROFILE_DIR/mirrorlist" "$BUILD_ROOT/etc/pacman.d/mirrorlist"
-        print_ok "Install Manjaro mirrorlist into rootfs"
+        $SUDO install -Dm644 "$(manjaro_mirrorlist_path)" "$BUILD_ROOT/etc/pacman.d/mirrorlist"
+        print_ok "Install Manjaro mirrorlist into rootfs (branch: ${MANJARO_BRANCH:-stable})"
         # Manjaro stable has no archiso/mkinitcpio-archiso package. Inject the
         # archiso mkinitcpio hooks from the Arch build host and regenerate the
         # preset against the installed (version-named) kernel.
@@ -615,6 +674,9 @@ apply_mods() {
     # pacman call, so mod-time installs and the shipped ISO use a fast source
     # of the RIGHT distro (host being Arch must not benchmark Manjaro repos).
     rank_mirrors_in_chroot
+    # Enforce the selected Manjaro branch even when ranking was skipped or a
+    # reused rootfs still carries a different branch in its mirrorlist.
+    sync_manjaro_branch
     [[ -f "$MODS_DIR/install_all_mods.sh" ]] || { print_warn "No mods dispatcher found"; return 0; }
     $SUDO mkdir -p "$BUILD_ROOT/root/mods"
     $SUDO cp -a "$MODS_DIR/." "$BUILD_ROOT/root/mods/"

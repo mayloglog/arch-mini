@@ -40,7 +40,7 @@
 | squashfs 路径 | `/arch/boot/x86_64/airootfs.sfs`（见 `install-iso-to-disk.sh`） | 常见 `/arch/x86_64/airootfs.sfs`，`unpackfs` 模块默认路径需改 |
 | initramfs | 强制 `udev + archiso` hook（否则 Switch Root 失败，见 `PITFALLS.zh-CN.md`） | 装到磁盘后必须是**不含** archiso hook 的常规 initramfs |
 | liveuser | 开机由 `create-liveuser.service` 创建，ISO 不固化用户 | 现成脚本通常假设用户已在 ISO 里 |
-| root/SSH | root 空密码 + PAM `nullok` + `PermitRootLogin yes`（`02-ssh-mod`） | 装盘后必须设密码，否则等于裸奔 |
+| root/SSH | root 密码默认 `root` + PAM `nullok`（为 liveuser）+ `PermitRootLogin yes`（`02-ssh-mod`） | 装盘后必须改掉默认密码，否则等于裸奔 |
 | 网络 | 手动切到 NetworkManager（删 `20-wired.network`） | 发行版各自的 netinstall 配置 |
 | 语言 | 中文 `zh_CN.UTF-8`（`--zh-CN`） | 多为英文默认 |
 | keyring | 本次刚修：两个 profile 都在新 rootfs 内重建 trustdb | 现成方案未必处理新 rootfs 验签问题 |
@@ -70,7 +70,7 @@
 
 1. **squashfs 路径**：arch-mini 是 `/arch/boot/x86_64/airootfs.sfs`，标准 archiso 是 `/arch/x86_64/airootfs.sfs`；`unpackfs` 模块的 `source` 必须改，否则解包失败。
 2. **去 Live initramfs**：当前 initramfs 含 `archiso` hook（用于 Live 挂载 squashfs）；装到磁盘后必须改为不含 archiso 的普通 initramfs 并重建，否则开机必现 Switch Root 失败。
-3. **root 密码与 PAM**：`passwd root` 设密码，并移除 `pam_unix.so` 的 `nullok`（`01-base-mod` 加的），否则空密码 root + SSH 对外 = 裸奔。
+3. **root 密码与 PAM**：`passwd root` 改掉默认的 `root` 密码，并移除 `pam_unix.so` 的 `nullok`（`01-base-mod` 为 liveuser 加的），否则公开的默认密码 + SSH 对外 = 裸奔。
 4. **liveuser 服务**：`systemctl disable --now create-liveuser.service`，删除 `/etc/sudoers.d/liveuser`；是否保留按交付场景决定。
 5. **网络配置**：确认 `NetworkManager.service` enabled、`systemd-networkd` disabled、无 `20-wired.network`。
 6. **本地化**：保留 `zh_CN.UTF-8` 的 `/etc/locale.conf` 与已生成的 locale。

@@ -43,7 +43,7 @@ sudo bash test/install-iso-to-disk.sh
 
 ### 为什么必须设 root 密码
 
-Live ISO 的 root 默认是空密码 + PAM `nullok`，方便自动登录。解包后的磁盘系统继承这套配置：**空密码的 root 若开放 SSH，等于裸奔**。脚本里的 `SET_ROOT_PASSWORD=1` 就是为此。装好后建议再确认：
+Live ISO 的 root 密码默认是 **`root`**（`mods/02-ssh-mod` 构建时设置，供 SSH 登录），PAM 还带 `nullok`（为自动登录的 liveuser 保留）。解包后的磁盘系统继承这套配置：**默认密码 `root` 是公开的，若还开放 SSH，等于裸奔**。脚本里的 `SET_ROOT_PASSWORD=1` 就是提示你改掉它。装好后建议再确认：
 
 ```
 passwd -S root        # 应显示 P（已设密码），不是 NP（空密码）

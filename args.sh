@@ -21,6 +21,18 @@ export LANGUAGE=en_US:en
 # Selects profiles/<TARGET_DISTRO>/ (archlinux or manjaro).
 export TARGET_DISTRO="${TARGET_DISTRO:-archlinux}"
 
+# Manjaro repository branch. Only used when TARGET_DISTRO=manjaro; ignored for
+# Arch Linux (which has no equivalent branch concept). Valid values:
+#   stable   - tested snapshot, default and recommended
+#   testing  - newer Manjaro packages, less tested
+#   unstable - synced with Arch several times a day, bleeding edge
+# It drives the /manjaro/<branch>/$repo/$arch mirror paths in the build-time
+# mirrorlist, the installed rootfs mirrorlist, and the in-chroot mirror sort.
+# The branch is pinned locally (no network) via a local sed on the mirrorlist
+# and /etc/pacman-mirrors.conf.
+# Select it in `make customize` after choosing the manjaro profile.
+export MANJARO_BRANCH="${MANJARO_BRANCH:-stable}"
+
 # Lowercase system name (used for ISO file name and hostname).
 export TARGET_NAME="${TARGET_NAME:-arch-base}"
 

@@ -23,7 +23,22 @@ command -v whiptail >/dev/null || { print_error "whiptail is required (make boot
 
 distro=$(whiptail --title "arch-mini customize" --menu "Target distribution:" 14 60 2 \
     "archlinux" "Arch Linux (official repos)" \
-    "manjaro" "Manjaro (stable branches)" 3>&1 1>&2 2>&3) || exit 0
+    "manjaro" "Manjaro (stable/testing/unstable)" 3>&1 1>&2 2>&3) || exit 0
+
+# Manjaro repository branch. Manjaro ships three official branches that hold
+# different package snapshots (stable -> tested, testing -> newer, unstable ->
+# synced with Arch several times a day). Arch Linux has no such concept, so
+# only ask when the manjaro profile was chosen.
+if [[ "$distro" == "manjaro" ]]; then
+    branch=$(whiptail --title "arch-mini customize" --menu "Manjaro branch:" 14 64 3 \
+        "stable" "tested snapshot (default, recommended)" \
+        "testing" "newer Manjaro packages, less tested" \
+        "unstable" "bleeding edge, synced with Arch daily" 3>&1 1>&2 2>&3) || exit 0
+    set_val MANJARO_BRANCH "$branch"
+else
+    # Keep args.sh tidy: a previously selected branch is irrelevant for Arch.
+    branch="(n/a)"
+fi
 name=$(whiptail --title "arch-mini customize" --inputbox "Lowercase system name:" 10 60 "$(get_val TARGET_NAME)" 3>&1 1>&2 2>&3) || exit 0
 bname=$(whiptail --title "arch-mini customize" --inputbox "Human-readable name:" 10 60 "$(get_val TARGET_BUSINESS_NAME)" 3>&1 1>&2 2>&3) || exit 0
 ver=$(whiptail --title "arch-mini customize" --inputbox "ISO version:" 10 60 "$(get_val TARGET_BUILD_VERSION)" 3>&1 1>&2 2>&3) || exit 0
@@ -78,4 +93,8 @@ set_val SQUASHFS_COMPRESSION "$comp"
 set_val MIRROR_REGION "$region"
 set_val LANGUAGES "$langs"
 judge "Save configuration to args.sh"
-print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs"
+if [[ "$distro" == "manjaro" ]]; then
+    print_info "Profile: $distro ($branch) | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs"
+else
+    print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs"
+fi

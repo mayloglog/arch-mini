@@ -12,7 +12,7 @@ Arch 的包名是 `openssh`，服务名是 `sshd`：
 
 ```bash
 pacman -S openssh
-passwd root                                   # root 默认空密码，SSH 不接受空密码登录，先设一个
+passwd root                                   # 给 root 设密码（SSH 不接受空密码登录）；本仓库 ISO 默认已是 root/root，可改成自己的密码
 # 下面两条故意不用引号：VBox 控制台逐字输入时，中文输入法容易把直引号转成弯引号。
 # 先删掉所有 PermitRootLogin 行（含注释行），再追加唯一的生效行。
 sed -i /PermitRootLogin/d /etc/ssh/sshd_config

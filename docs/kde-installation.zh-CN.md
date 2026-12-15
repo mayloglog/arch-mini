@@ -15,7 +15,7 @@
 
 ## 2. 前置条件
 
-- **以 root 执行**：ISO 的 `root` 密码为空，登录后就是 root；Arch 基础 ISO 没有 `sudo`，命令前不要加。普通用户则在每条命令前加 `sudo`。
+- **以 root 执行**：ISO 的 `root` 密码默认为 **`root`**（`mods/02-ssh-mod` 在构建时设置，也用于 SSH 登录），登录后就是 root；基础 ISO 没有 `sudo`，命令前不要加。若用普通用户，在每条命令前加 `sudo`。
 - **网络**：新 ISO 由 `systemd-networkd` + `/etc/systemd/network/20-wired.network`（`DHCP=yes`）自动配网，先 `ping -c 3 archlinux.org` 验证。不通时按 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 2 节的静态 IP 兜底。
 - **磁盘余量**：Live 可写层是 tmpfs，本项目默认 `cow_spacesize=4G`（见 `args.sh`）。Plasma + KDE 应用解压后是 GB 级，先确认：
 
@@ -30,7 +30,7 @@
 
 上面"以 root 执行、没有 sudo"是按 **archlinux** profile 的默认行为写的。如果你的 ISO 是用 `TARGET_DISTRO=manjaro` 构建的（走 `profiles/manjaro/` 的仓库），有几处必须先改，否则会一路踩坑：
 
-**1. 用户/权限模型不同（最易踩）**：Manjaro 没有"空密码 root 直接登录"这回事，默认是有密码的普通用户 + `sudo`。本文所有命令都要加 `sudo`（或先 `su -` 切 root）。第 4 节建 liveuser 设空密码时，还要确认 PAM 已开 `nullok`，否则空密码自动登录会被拒。
+**1. 用户/权限模型不同（最易踩）**：本项目的 ISO 无论 arch 还是 manjaro profile，构建时都由 `mods/02-ssh-mod` 把 root 密码设为 `root`、SSH 允许 root 密码登录，所以两个 profile 都能直接用 `root`/`root` 登录并以 root 执行（不涉及 sudo）。但上游 Manjaro 发行版的习惯是"密码普通用户 + `sudo`"、并没有空密码 root；若你用的是官方 Manjaro 装出的系统而非本仓库 ISO，本文命令要加 `sudo`（或先 `su -` 切 root）。第 4 节给 liveuser 设空密码时，仍要确认 PAM 已开 `nullok`（`mods/01-base-mod` 已加），否则空密码自动登录会被拒。
 
 **2. 换源用 pacman-mirrors，别用 reflector**：Manjaro 镜像带的是自己的分支仓库，绝对不能套用 Arch 的 mirrorlist 或 reflector（会把库替换成 Arch 版、依赖断裂）。改源用：
 
@@ -268,3 +268,75 @@ fontconfig
 - [ ] 开机后 `id liveuser` 有输出，`systemctl is-active sddm.service` 为 `active`
 - [ ] 重启后自动进桌面，`whoami` 为 `liveuser`、`echo $XDG_CURRENT_DESKTOP` 为 `KDE`
 - [ ] `plasmashell --version` 有版本输出，桌面中文正常
+
+## 快速安装命令合集（整段复制，一次回车）
+
+如果你已确认网络可用、且是在 **chroot 内**（`make chroot` 进去后，或 `arch-chroot` 进磁盘系统），把下面**整个代码块**全选复制、粘贴到提示符后按一次回车即可。它依次完成：装包 → 切 NetworkManager → 建开机自动创建的 liveuser → 配 SDDM 自动登录 → 启用图形启动。所有步骤幂等，重跑安全。
+
+- 代码块用 `bash <<'EOF'` 包住：粘贴后 bash 会一次性执行里面全部命令，中途无需再按键。
+- **复制粘贴不经过输入法**，代码里的引号、`[Seat:*]` / `[Autologin]` / `[daemon]` 里的 `*` 等不会被转成全角，放心整段贴；若习惯在 VBox 控制台逐字手敲，则改用正文的无引号短命令。
+- 核心包装不上会**立即停**（`set -e`），方便定位。
+- Plasma 体积较大；想要更小外壳把 `plasma-meta` 换成 `plasma-desktop`（此时可去掉 `sddm-kcm`）。
+
+```
+bash <<'EOF'
+set -e
+
+# 1) 核心包（Arch 与 Manjaro 通用；Manjaro 请先在普通系统里 sudo pacman -Syu）
+pacman -S --noconfirm xorg-server
+pacman -S --noconfirm plasma-meta
+pacman -S --noconfirm sddm sddm-kcm
+pacman -S --noconfirm networkmanager
+fc-cache -fv
+
+# 2) 网络管理交给 NetworkManager（桌面网络面板需要）
+systemctl enable NetworkManager.service
+systemctl disable systemd-networkd.service || true
+rm -f /etc/systemd/network/20-wired.network
+
+# 3) 开机自动创建 liveuser（幂等，不固化用户进 ISO）
+cat > /usr/local/bin/create-liveuser <<'CL'
+#!/bin/bash
+id liveuser >/dev/null 2>&1 && exit 0
+useradd -m -s /bin/bash liveuser
+passwd -d liveuser
+usermod -aG wheel,audio,video,network,storage liveuser
+echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/liveuser
+chmod 440 /etc/sudoers.d/liveuser
+CL
+chmod +x /usr/local/bin/create-liveuser
+
+cat > /etc/systemd/system/create-liveuser.service <<'SV'
+[Unit]
+Description=Create liveuser for Live desktop autologin
+Before=sddm.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/create-liveuser
+[Install]
+WantedBy=multi-user.target
+SV
+
+# 4) SDDM 自动登录 + 图形启动
+mkdir -p /etc/sddm.conf.d
+cat > /etc/sddm.conf.d/autologin.conf <<'LD'
+[Autologin]
+User=liveuser
+Session=plasma
+LD
+systemctl daemon-reload
+systemctl enable create-liveuser.service
+systemctl enable sddm.service
+systemctl set-default graphical.target
+
+# 5) 验证
+ls /usr/share/xsessions/plasma.desktop
+systemctl is-active sddm.service
+echo "=== Desktop ready. Type 'exit', then run 'make iso' (or reboot). ==="
+EOF
+```
+
+若粘贴后报 `$'\r': command not found` 或 `set: -\r 无效选项`，说明剪贴板带进了 Windows 的 CRLF 行尾：把命令逐行手敲（用正文短命令），或先执行 `printf %s "$(cat)" | sed 's/\r$//'` 处理后重试。这是 Windows 复制到 Linux 终端的通用坑，与脚本无关。
+
+若你的 ISO 是**从 SSH 连进去的磁盘系统**而非 chroot，把每处 `pacman -S` 和 `systemctl` 前加 `sudo`（若已按装盘流程锁定 root、改用普通用户）；ISO 的 Live 环境直接用 root，不用加。
