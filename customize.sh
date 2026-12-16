@@ -49,6 +49,18 @@ comp=$(whiptail --title "arch-mini customize" --menu "SquashFS compression:" 14 
     "gzip" "widest compatibility" \
     "lzo" "fastest, larger" 3>&1 1>&2 2>&3) || exit 0
 
+# SSH access + root password. y (default) installs openssh, enables sshd at
+# boot and sets root/root so the ISO is SSH-reachable immediately; n skips all
+# of that and leaves root's password empty (console-only Live system).
+ssh_yn=$(whiptail --title "arch-mini customize" --menu "Auto-install SSH (reachable out of the box)?" 14 66 2 \
+    "y" "yes: openssh + sshd on boot, root password = root (default)" \
+    "n" "no: no SSH, root password empty (console only)" 3>&1 1>&2 2>&3) || exit 0
+case "$ssh_yn" in
+    y) enable_ssh=1 ;;
+    n) enable_ssh=0 ;;
+    *) print_error "Invalid SSH choice"; exit 1 ;;
+esac
+
 # Mirror region. Stored as MIRROR_REGION and used by the in-chroot speed test:
 #   archlinux -> reflector --country <region>   (any country name in Arch's mirror status)
 #   manjaro   -> pacman-mirrors -c <region>     (comma-separated countries, or "all")
@@ -90,11 +102,13 @@ set_val TARGET_BUSINESS_NAME "$bname"
 set_val TARGET_BUILD_VERSION "$ver"
 set_val ISO_LABEL "$label"
 set_val SQUASHFS_COMPRESSION "$comp"
+set_val ENABLE_SSH "$enable_ssh"
 set_val MIRROR_REGION "$region"
 set_val LANGUAGES "$langs"
 judge "Save configuration to args.sh"
+[[ "$enable_ssh" == "1" ]] && ssh_desc="SSH=yes (root/root)" || ssh_desc="SSH=no (root empty)"
 if [[ "$distro" == "manjaro" ]]; then
-    print_info "Profile: $distro ($branch) | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs"
+    print_info "Profile: $distro ($branch) | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs | $ssh_desc"
 else
-    print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs"
+    print_info "Profile: $distro | ISO: $name-$ver | compression: $comp | mirror region: $region | languages: $langs | $ssh_desc"
 fi

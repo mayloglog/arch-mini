@@ -8,6 +8,40 @@ set -u
 print_ok() { echo "[  OK  ] $1"; }
 print_info() { echo "[ INFO ] $1"; }
 
+# Host-selected switch, handed in by build.sh's apply_mods() as ssh.conf
+# (mods run inside the chroot and cannot see host environment variables).
+# 1 (default, y) = full SSH setup + root password "root";
+# 0 (n) = console-only, no sshd, root password empty.
+MOD_DIR="$(dirname "$(readlink -f "$0")")"
+ENABLE_SSH=1
+if [[ -f "$MOD_DIR/../ssh.conf" ]]; then
+    read -r ENABLE_SSH < "$MOD_DIR/../ssh.conf" || true
+fi
+[[ "$ENABLE_SSH" == "0" ]] || ENABLE_SSH=1   # anything else means enabled
+
+if [[ "$ENABLE_SSH" == "0" ]]; then
+    print_info "SSH disabled (ENABLE_SSH=0): keeping a console-only system"
+    # Reused rootfs may have been built with SSH enabled: undo all of it so
+    # "n" is authoritative regardless of what the previous build did.
+    # 1) drop the root password again (01-base-mod did this first, but a
+    #    reused rootfs may already have "root" set from an earlier build).
+    passwd -d root >/dev/null 2>&1 || true
+    # 2) never start sshd at boot, and stop any current instance.
+    systemctl disable sshd.service >/dev/null 2>&1 || true
+    systemctl stop sshd.service >/dev/null 2>&1 || true
+    # 3) remove the config lines we append in the enabled branch so no
+    #    root-password-login settings linger in the shipped system.
+    for f in /etc/ssh/sshd_config.d/*.conf; do
+        [[ -f "$f" ]] || continue
+        sed -i -e '/PermitRootLogin/d' -e '/PasswordAuthentication/d' "$f"
+    done
+    if [[ -f /etc/ssh/sshd_config ]]; then
+        sed -i -e '/PermitRootLogin/d' -e '/PasswordAuthentication/d' /etc/ssh/sshd_config
+    fi
+    print_ok "SSH disabled: sshd off, root password empty"
+    exit 0
+fi
+
 # 1. Install openssh. A new rootfs already gets it from packages.<arch>; this
 #    branch only runs for a reused, older rootfs that predates the package.
 #    Using --needed makes it a no-op when the package is already present.

@@ -6,19 +6,6 @@ arch-mini 用于构建小巧、可引导的 Arch 系列 Live ISO，作为用户�
 
 archiso 是 Arch 的上游工具，通过 profile 可以同时产出 Arch 原生与 Manjaro 衍生 ISO。profile 位于 `profiles/<distro>/`，由 `TARGET_DISTRO` 选择。
 
-## 项目结构
-
-- `args.sh` — 标识、发行版、缓存、压缩方式、内核参数（`KERNEL_PARAMS` 默认 `cow_spacesize=4G`）等配置的唯一真值源。
-- `shared.sh` — 颜色、`judge`、TUI 配色与共享函数。
-- `makefile` — 命令语义：`bootstrap`、`chroot`、`iso`、`clean`、`customize`、`menuconfig`。
-- `build.sh` — rootfs 与 ISO 的阶段调度。
-- `clean_all.sh` — 清理构建产物，保留软件包缓存。
-- `mods/` — 按数字顺序在 chroot 内执行的 rootfs 定制模块。
-- `profiles/archlinux/`、`profiles/manjaro/` — archiso profile：`profiledef.sh`、`packages.<arch>`、`pacman.conf`、`airootfs/`、`grub/`、`syslinux/`。
-- `test/` — 端到端测试脚本。
-- `.github/workflows/` — CI 工作流。
-- `docs/` — 中文 README 与面向 AI 协作者的踩坑/交接文档。
-
 ### 常用命令
 
 在 Arch Linux 或 Manjaro 主机上以普通用户执行（内部使用 sudo）：
@@ -26,7 +13,7 @@ archiso 是 Arch 的上游工具，通过 profile 可以同时产出 Arch 原生
 ```bash
 make            # 默认目标 current：检查工具 → pacstrap 新建 rootfs → chroot 应用 mods → 重建 initramfs → 打包 squashfs + ISO
 make bootstrap  # 检查非 root、宿主为 Arch/Manjaro，并安装缺失依赖（不构建镜像）
-make customize  # TUI：发行版（选 manjaro 会再问分支）、系统名、可读名称、版本、ISO 卷标、压缩方式、镜像地区、Live 语言 → 写入 args.sh
+make cfg        # (= make customize) TUI：发行版（选 manjaro 会再问分支）、是否自动安装 SSH（y/n）、系统名、可读名称、版本、ISO 卷标、压缩方式、镜像地区、Live 语言 → 写入 args.sh
 make menuconfig # TUI：构建选项，当前仅 KEEP_DOWNLOADED_PKGS（是否复用 pacman 缓存）→ 写入 args.sh
 make chroot     # rootfs 缺失则先构建、否则复用；应用 mods 后进入交互式 root shell（退出自动卸载），不生成 ISO
 make iso        # 基于现有 rootfs 重建 initramfs、squashfs 并生成 ISO + .sha256；无 rootfs 会报错要求先 make chroot
@@ -34,19 +21,32 @@ make clean      # 清理 new_building_os/、work/、dist/ 与残留挂载，保�
 make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目标均自动执行
 ```
 
-产物位于 `dist/`：ISO 与同名 `.sha256` 校验文件。除 `help` 外，每个目标都会先执行 `fix-perms`，所以从 Windows 克隆的仓库无需手工处理 CRLF。基础 ISO 已预装并配置好 OpenSSH，`root` 密码默认为 **root**。
+产物位于 `dist/`：ISO 与同名 `.sha256` 校验文件。除 `help` 外，每个目标都会先执行 `fix-perms`，所以从 Windows 克隆的仓库无需手工处理 CRLF。默认（`make customize` 的"自动安装 SSH"选 **y**）ISO 预装并配置好 OpenSSH、`root` 密码为 **root**；选 **n** 则是纯控制台系统、`root` 密码为空。详见[控制台与 SSH 登录](#控制台与-ssh-登录)。
 
 ### 手动定制已构建的系统
 
-推荐工作流程为：make customize自定义系统参数→make chroot按你的参数生成最小化chroot底座→在chroot中安装你自己需要的桌面环境、包，配置你自己的系统设置、工作环境→退出chroot，使用make ISO打包成ISO。
+推荐工作流程为：`make cfg`自定义系统参数→`make chroot`按你的参数生成最小化chroot底座→在chroot中安装你自己需要的桌面环境、包，配置你自己的系统设置、工作环境→退出chroot，使用`make ISO`打包成ISO。
 
 系统中不包含ISO安装器，你需要自己配置安装，见 [docs/calamares-research.zh-CN.md](calamares-research.zh-CN.md)。
 
-首次构建流程为 `make bootstrap` → `make customize` → `make`，日常迭代为 `make chroot` → `make iso`。
+首次构建流程为 `make bootstrap` → `make cfg` → `make`，日常迭代为 `make chroot` → `make iso`。
 
 `make chroot` 退出时**不做任何重建**，因此手动安装桌面或改配置后必须执行 `make iso`。make iso 在任意 Linux 宿主上都能完成（只需通用打包工具，mkinitcpio 在 rootfs 内执行）；只有**新建** rootfs 才需要 Arch/Manjaro 宿主。
 
 根文件系统保留在 `new_building_os/`。`make chroot` 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 `/dev`、`/run`、`/proc`、`/sys`、`/dev/pts`，退出时自动卸载）。修改完成后，`make iso` 会基于最终 rootfs 重建 initramfs、重新压缩 squashfs 并生成 ISO；它不会重跑 pacstrap 或 mods，手动修改不会被覆盖。
+
+### 项目结构
+
+- `args.sh` — 标识、发行版、缓存、压缩方式、内核参数（`KERNEL_PARAMS` 默认 `cow_spacesize=4G`）等配置的唯一真值源。
+- `shared.sh` — 颜色、`judge`、TUI 配色与共享函数。
+- `makefile` — 命令语义：`bootstrap`、`chroot`、`iso`、`clean`、`customize`（别名 `cfg`）、`menuconfig`。
+- `build.sh` — rootfs 与 ISO 的阶段调度。
+- `clean_all.sh` — 清理构建产物，保留软件包缓存。
+- `mods/` — 按数字顺序在 chroot 内执行的 rootfs 定制模块。
+- `profiles/archlinux/`、`profiles/manjaro/` — archiso profile：`profiledef.sh`、`packages.<arch>`、`pacman.conf`、`airootfs/`、`grub/`、`syslinux/`。
+- `test/` — 端到端测试脚本。
+- `.github/workflows/` — CI 工作流。
+- `docs/` — 中文 README 与面向 AI 协作者的踩坑/交接文档。
 
 ### 构建真正的 Arch 或 Manjaro ISO
 
@@ -76,14 +76,18 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 
 ## 控制台与 SSH 登录
 
-基础 ISO 已预装并配置好 OpenSSH（由 `mods/02-ssh-mod` 在 `make` 和 `make chroot` 阶段自动应用）。`root` 密码默认为 **`root`**：
+是否配置 SSH、以及 `root` 密码由 `make customize` 的 **自动安装 SSH** 问题决定（存为 `args.sh` 的 `ENABLE_SSH`，默认 **y**），由 `mods/02-ssh-mod` 在 `make` 和 `make chroot` 阶段应用：
 
-- **控制台**：在 `login:` 提示输入 `root` / `root`。
-- **SSH**：`sshd.service` 已设为开机自启并允许 root 密码登录。Live 系统拿到 IP 后（有线 DHCP 由 `mods/01-base-mod` 自动配置），用 `ssh root@<ip>` 连接。host key 在首次启动时生成，每次启动都会变化。
+| 选择        | `root` 密码 | SSH                                                                        |
+| --------- | --------- | -------------------------------------------------------------------------- |
+| **y**（默认） | `root`    | 预装 `openssh`、`sshd.service` 开机自启、允许 root 密码登录——引导后即可 SSH                   |
+| **n**     | 空         | 不装 `openssh`、不开/停 `sshd`——纯控制台系统，在 `login:` 用 `root` + 空密码登录（PAM `nullok`） |
 
-在控制台用 `ip addr` 查看 IP（或查 DHCP / VirtualBox NAT 租约）。VirtualBox NAT 场景需加端口转发（宿主 `127.0.0.1:2222` → 客户机 `22`），再执行 `ssh -p 2222 root@127.0.0.1`；详见 [vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)。
+`make customize` 在复用 rootfs 时也有效：y/n 切换是**权威**的——`02-ssh-mod` 会撤销上一次的模式（设置或清空 root 密码、启用或禁用 sshd），所以重建后 `make iso` 反映新选择。
 
-> 安全：默认 `root` / `root` 仅供本地/Live 调试。联网或公开部署前请用 `passwd root` 修改，或关闭密码登录。
+**选 y 时**：Live 系统拿到 IP 后（有线 DHCP 由 `mods/01-base-mod` 自动配置），用 `ssh root@<ip>` 连接。在控制台用 `ip addr` 查看 IP（或查 DHCP / VirtualBox NAT 租约）。VirtualBox NAT 场景需加端口转发（宿主 `127.0.0.1:2222` → 客户机 `22`），再执行 `ssh -p 2222 root@127.0.0.1`；详见 [vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)。host key 在首次启动时生成，每次启动都会变化。
+
+> 安全：默认的 `root` / `root`（y）和空密码 root（n）都仅供本地/Live 调试。联网或公开部署前请用 `passwd root` 设置密码并关闭密码登录。
 
 ## 注意事项
 

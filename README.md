@@ -6,19 +6,6 @@ arch-mini builds a small, bootable Arch-family Live ISO as a clean starting poin
 
 `archiso` is Arch's upstream tool; through profiles it can produce both Arch-native and Manjaro-derived ISOs. Profiles live under `profiles/<distro>/` and are selected with `TARGET_DISTRO`.
 
-## Project structure
-
-- `args.sh` — single source of truth for identity, distro, cache, compression, kernel parameters (`KERNEL_PARAMS` defaults to `cow_spacesize=4G`) and more.
-- `shared.sh` — colors, `judge`, TUI palette and shared helpers.
-- `makefile` — command semantics: `bootstrap`, `chroot`, `iso`, `clean`, `customize`, `menuconfig`.
-- `build.sh` — stage orchestration for rootfs and ISO.
-- `clean_all.sh` — removes build artifacts while keeping the package cache.
-- `mods/` — numbered rootfs customization modules executed inside the chroot in order.
-- `profiles/archlinux/`, `profiles/manjaro/` — archiso profiles: `profiledef.sh`, `packages.<arch>`, `pacman.conf`, `airootfs/`, `grub/`, `syslinux/`.
-- `test/` — end-to-end test scripts.
-- `.github/workflows/` — CI workflows.
-- `docs/` — Chinese README and pitfalls/handover notes for AI collaborators.
-
 ### Common commands
 
 Run on an Arch Linux or Manjaro host, as a normal user (sudo is used internally):
@@ -26,7 +13,7 @@ Run on an Arch Linux or Manjaro host, as a normal user (sudo is used internally)
 ```bash
 make            # default target current: check tools → pacstrap a new rootfs → apply mods → rebuild initramfs → pack squashfs + ISO
 make bootstrap  # check non-root and Arch/Manjaro host, install missing dependencies (builds nothing)
-make customize  # TUI: distro (manjaro asks for a branch), system name, human-readable name, version, ISO label, compression, mirror region, Live languages → writes args.sh
+make cfg        # (= make customize) TUI: distro (manjaro asks for a branch), auto-install SSH (y/n), system name, human-readable name, version, ISO label, compression, mirror region, Live languages → writes args.sh
 make menuconfig # TUI: build options, currently only KEEP_DOWNLOADED_PKGS (reuse pacman cache) → writes args.sh
 make chroot     # build rootfs if missing, otherwise reuse; apply mods, then open an interactive root shell (auto-unmount on exit); no ISO
 make iso        # rebuild initramfs + squashfs and produce ISO + .sha256 from the existing rootfs; errors if no rootfs
@@ -34,11 +21,11 @@ make clean      # remove new_building_os/, work/, dist/ and leftover mounts; kee
 make fix-perms  # restore executable bits and convert CRLF to Unix line endings; run automatically by every other target
 ```
 
-The artifacts land in `dist/`: the ISO and its matching `.sha256` checksum. Every target except `help` runs `fix-perms` first, so a repo cloned on Windows needs no manual CRLF handling. The base ISO comes with OpenSSH preinstalled and configured, and the `root` password defaults to **root**.
+The artifacts land in `dist/`: the ISO and its matching `.sha256` checksum. Every target except `help` runs `fix-perms` first, so a repo cloned on Windows needs no manual CRLF handling. By default (`make customize` → auto-install SSH = **y**) the ISO comes with OpenSSH preinstalled and configured and the `root` password set to **root**; choosing **n** leaves a console-only system with an empty `root` password. See [Console and SSH login](#console-and-ssh-login).
 
 ### Customizing an already-built system
 
-The recommended workflow is: `make customize` to set your system parameters → `make chroot` to generate a minimal chroot base from those parameters → inside the chroot, install the desktop environment and packages you need and configure your own system and working environment → exit the chroot, then use `make iso` to pack everything into an ISO.
+The recommended workflow is: `make cfg` to set your system parameters → `make chroot` to generate a minimal chroot base from those parameters → inside the chroot, install the desktop environment and packages you need and configure your own system and working environment → exit the chroot, then use `make iso` to pack everything into an ISO.
 
 The system does not include an ISO installer; you need to arrange installation yourself. See [docs/calamares-research.zh-CN.md](docs/calamares-research.zh-CN.md).
 
@@ -47,6 +34,19 @@ First build: `make bootstrap` → `make customize` → `make`; daily iteration: 
 `make chroot` does **no** rebuild on exit, so after installing a desktop or changing config you must run `make iso`. `make iso` works on any Linux host (only generic packing tools are needed; mkinitcpio runs inside the rootfs); only **creating** a new rootfs requires an Arch/Manjaro host.
 
 The root filesystem lives in `new_building_os/`. If the directory is missing, `make chroot` builds it from scratch first, then opens an interactive root shell (mounting `/dev`, `/run`, `/proc`, `/sys`, `/dev/pts`, auto-unmounted on exit). Once done, `make iso` rebuilds the initramfs from the final rootfs, repacks squashfs and produces the ISO; it does not rerun pacstrap or mods, so manual changes are preserved.
+
+### Project structure
+
+- `args.sh` — single source of truth for identity, distro, cache, compression, kernel parameters (`KERNEL_PARAMS` defaults to `cow_spacesize=4G`) and more.
+- `shared.sh` — colors, `judge`, TUI palette and shared helpers.
+- `makefile` — command semantics: `bootstrap`, `chroot`, `iso`, `clean`, `customize` (alias: `cfg`), `menuconfig`.
+- `build.sh` — stage orchestration for rootfs and ISO.
+- `clean_all.sh` — removes build artifacts while keeping the package cache.
+- `mods/` — numbered rootfs customization modules executed inside the chroot in order.
+- `profiles/archlinux/`, `profiles/manjaro/` — archiso profiles: `profiledef.sh`, `packages.<arch>`, `pacman.conf`, `airootfs/`, `grub/`, `syslinux/`.
+- `test/` — end-to-end test scripts.
+- `.github/workflows/` — CI workflows.
+- `docs/` — Chinese README and pitfalls/handover notes for AI collaborators.
 
 ### Building a real Arch or Manjaro ISO
 
@@ -76,14 +76,18 @@ A few notes:
 
 ## Console and SSH login
 
-The base ISO ships with OpenSSH preinstalled and configured by `mods/02-ssh-mod` (applied during both `make` and `make chroot`). The `root` password is **`root`** by default:
+The SSH setup and the `root` password are decided by the **Auto-install SSH** question in `make customize` (saved as `ENABLE_SSH` in `args.sh`, default **y**), applied by `mods/02-ssh-mod` during both `make` and `make chroot`:
 
-- **Console**: at the `login:` prompt use `root` / `root`.
-- **SSH**: `sshd.service` is enabled at boot and permits root password login. Once the Live system has an IP (wired DHCP is enabled in `mods/01-base-mod`), connect with `ssh root@<ip>`. Host keys are generated on first boot and change every boot.
+| Choice          | `root` password | SSH                                                                                                                                |
+| --------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **y** (default) | `root`          | `openssh` preinstalled, `sshd.service` enabled at boot, root password login allowed — reachable out of the box                     |
+| **n**           | empty           | `openssh` left out, `sshd` not enabled/stopped — console-only, log in at `login:` with `root` and an empty password (PAM `nullok`) |
 
-Find the IP with `ip addr` on the console (or check your DHCP / VirtualBox NAT leases). Behind VirtualBox NAT, add a port-forward (host `127.0.0.1:2222` → guest `22`) and connect with `ssh -p 2222 root@127.0.0.1`; see [docs/vbox-ssh-workflow.zh-CN.md](docs/vbox-ssh-workflow.zh-CN.md).
+`make customize` also works when reusing a rootfs: switching between y and n is authoritative — `02-ssh-mod` undoes the previous mode (sets or clears the root password, enables or disables sshd), so `make iso` after a rebuild reflects the new choice.
 
-> Security: the `root` / `root` default is for local/Live debugging only. Change it with `passwd root`, or disable password login, before any networked or public deployment.
+**When SSH is on (y):** once the Live system has an IP (wired DHCP is enabled by `mods/01-base-mod`), connect with `ssh root@<ip>`. Find the IP with `ip addr` on the console (or check your DHCP / VirtualBox NAT leases). Behind VirtualBox NAT, add a port-forward (host `127.0.0.1:2222` → guest `22`) and connect with `ssh -p 2222 root@127.0.0.1`; see [docs/vbox-ssh-workflow.zh-CN.md](docs/vbox-ssh-workflow.zh-CN.md). Host keys are generated on first boot and change every boot.
+
+> Security: the `root` / `root` default (y mode) and the empty-password root (n mode) are for local/Live debugging only. Set a password with `passwd root` and disable password login before any networked or public deployment.
 
 ## Notes
 

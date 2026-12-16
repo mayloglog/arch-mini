@@ -33,6 +33,18 @@ export TARGET_DISTRO="${TARGET_DISTRO:-archlinux}"
 # Select it in `make customize` after choosing the manjaro profile.
 export MANJARO_BRANCH="${MANJARO_BRANCH:-stable}"
 
+#==========================
+# SSH access / root password
+#==========================
+# 1 (y, default): install openssh, enable sshd at boot, allow root password
+#   login and set the root password to "root" -- a freshly booted ISO is
+#   SSH-reachable out of the box (mods/02-ssh-mod).
+# 0 (n): no SSH setup and no root password: openssh is left out of the package
+#   list, sshd is not enabled, and root keeps the empty password set by
+#   mods/01-base-mod for console login (PAM nullok). The ISO is console-only.
+# Selected in `make customize`; passed into the chroot by build.sh via ssh.conf.
+export ENABLE_SSH="${ENABLE_SSH:-1}"
+
 # Lowercase system name (used for ISO file name and hostname).
 export TARGET_NAME="${TARGET_NAME:-arch-base}"
 

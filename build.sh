@@ -597,6 +597,13 @@ build_rootfs() {
     # to pacstrap as package names (target not found). Also drop surrounding
     # whitespace so blank fragments never reach the package list.
     pkg_list="$(sed -E 's/[[:space:]]+#.*$//; s/#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' "$PKGS_FILE" | grep -vE '^$')"
+    # SSH is opt-in: when `make customize` chose "n", do not preinstall
+    # openssh. The 02-ssh-mod will also skip its setup in-chroot (via ssh.conf),
+    # leaving a console-only system with root's empty password intact.
+    if [[ "${ENABLE_SSH:-1}" != "1" ]]; then
+        pkg_list="$(printf '%s\n' "$pkg_list" | grep -vE '^openssh$')"
+        print_info "SSH disabled: openssh removed from package list"
+    fi
     # Force a clean database sync before pacstrap.
     #
     # pacstrap runs `pacman -Sy`, which REUSES an existing *.db when its mtime
@@ -681,9 +688,10 @@ apply_mods() {
     $SUDO mkdir -p "$BUILD_ROOT/root/mods"
     $SUDO cp -a "$MODS_DIR/." "$BUILD_ROOT/root/mods/"
     $SUDO chmod +x "$BUILD_ROOT/root/mods/install_all_mods.sh"
-    # Pass the selected Live languages into the chroot; mods cannot see host
-    # environment variables, so hand them a small config file instead.
+    # Pass host-selected options into the chroot; mods cannot see host
+    # environment variables, so hand them small config files instead.
     printf '%s\n' "${LANGUAGES:-en_US.UTF-8}" | $SUDO tee "$BUILD_ROOT/root/mods/languages.conf" >/dev/null
+    printf '%s\n' "${ENABLE_SSH:-1}" | $SUDO tee "$BUILD_ROOT/root/mods/ssh.conf" >/dev/null
     mount_chroot_fs
     $SUDO chroot "$BUILD_ROOT" /bin/bash /root/mods/install_all_mods.sh || {
         umount_chroot_fs

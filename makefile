@@ -24,7 +24,7 @@ DEPS := \
 TARGET_DISTRO ?= $(shell bash -c 'source ./args.sh; printf "%s\n" "$$TARGET_DISTRO"')
 TARGET_ARCH ?= $(shell env -u TARGET_ARCH bash -c 'source ./args.sh; printf "%s\n" "$$TARGET_ARCH"')
 
-.PHONY: current clean bootstrap menuconfig customize fix-perms chroot iso help
+.PHONY: current clean bootstrap menuconfig customize cfg fix-perms chroot iso help
 
 fix-perms:
 	@echo "[MAKE] Restoring executable permissions and Unix line endings..."
@@ -37,7 +37,7 @@ fix-perms:
 help:
 	@echo "Usage:"
 	@echo "  make          (or make current)   Build current Arch base + ISO"
-	@echo "  make customize                    Set name, version, distro and profile (TUI)"
+	@echo "  make customize (or make cfg)      Set name, version, distro and profile (TUI)"
 	@echo "  make fix-perms                    Restore executable bits and Unix line endings"
 	@echo "  make menuconfig                   Configure build options (TUI)"
 	@echo "  make clean                        Remove build artifacts (keeps pacman cache)"
@@ -84,6 +84,9 @@ menuconfig: fix-perms
 
 customize: fix-perms
 	@bash ./customize.sh
+
+# Short alias for customize
+cfg: customize
 
 current: bootstrap
 	@echo "[MAKE] Building minimal Arch base..."
