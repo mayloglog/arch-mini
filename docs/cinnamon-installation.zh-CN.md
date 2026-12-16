@@ -5,31 +5,32 @@
 
 ## 1. 先选目标
 
-| 目标 | 做法 | 重启后 |
-| --- | --- | --- |
-| 临时在 Live ISO 里看桌面 | 第 3～6 节直接装，但**不**执行 `systemctl enable` 也行 | 丢失，属正常现象 |
-| 磁盘系统开机自动进桌面 | 完整走第 3～7 节 | 持久保存 |
-| 把桌面固化进 ISO | 第 9 节，重建 ISO | 新 ISO 开机即带桌面 |
+| 目标                | 做法                                        | 重启后          |
+| ----------------- | ----------------------------------------- | ------------ |
+| 临时在 Live ISO 里看桌面 | 第 3～6 节直接装，但**不**执行 `systemctl enable` 也行 | 丢失，属正常现象     |
+| 磁盘系统开机自动进桌面       | 完整走第 3～7 节                                | 持久保存         |
+| 把桌面固化进 ISO        | 第 9 节，重建 ISO                              | 新 ISO 开机即带桌面 |
 
 基础 ISO 是纯 tty 系统：包清单里**没有** X server、桌面、显示管理器或中文字体，必须自己装。
 
 ## 2. 前置条件
 
 - **以 root 执行**：ISO 的 `root` 密码默认为 **`root`**（`mods/02-ssh-mod` 在构建时设置，也用于 SSH 登录），登录后就是 root；基础 ISO 没有 `sudo`，命令前不要加。若用普通用户，在每条命令前加 `sudo`。
-- **网络**：基础 ISO 由 `systemd-networkd` + `/etc/systemd/network/20-wired.network`（`DHCP=yes`）自动配网。先验证装桌面前能联网：
 
+- **网络**：基础 ISO 由 `systemd-networkd` + `/etc/systemd/network/20-wired.network`（`DHCP=yes`）自动配网。先验证装桌面前能联网：
+  
   ```
   ping -c 3 archlinux.org
   ```
-
+  
   不通时按 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 第 2 节的静态 IP 兜底方法处理。**装了 Cinnamon 之后必须切到 NetworkManager**，否则网络设置面板会报"需要运行 NetworkManager"，做法见第 3 节与坑 7。
 
 - **磁盘余量**：Live 会话的可写层是 tmpfs，本项目已把 `cow_spacesize=4G` 设为默认内核参数；临时安装前仍建议确认：
-
+  
   ```
   df -h /run/archiso/cowspace
   ```
-
+  
   Cinnamon 比 XFCE 大，若可用空间低于 1G，按 [xfce-installation.zh-CN.md](xfce-installation.zh-CN.md) 坑 4 的三种方法扩容。**装到磁盘的系统不受此限制。**
 
 ### 假如你拉取的源是 manjaro
@@ -320,6 +321,90 @@ gnome-disk-utility
 `mods/01-base-mod` 已经预建 lightdm 用户和 PAM `nullok`，所以第 4 节里 PAM 那部分不用在 chroot 中重复执行。要点：固化进 ISO 的是**脚本 + service + drop-in**三份配置，不是 liveuser 用户本身；这样用它装出的磁盘系统也不会自带 liveuser，是否创建由 service 的 enable 状态决定。
 
 注意体积：Cinnamon + X server + 字体让 ISO 明显变大；追求精简可去掉 `network-manager-applet`、`gnome-disk-utility`、`baobab`，终端保留轻量的 `velocitty`，中文字体保留 `wqy-zenhei`。
+
+## 可选组件（对齐 Linux Mint Cinnamon 的常用程序）
+
+Linux Mint Cinnamon 版预装了一批应用，本基础 ISO 里一样都没有。下面按"`命令` #程序名，用途"列出，按需挑选、逐条安装；整段复制也行，某个包不在源里只会报 `target not found`，不影响已装好的。基础 ISO 没有 `sudo`，直接以 root 执行；普通用户每条前加 `sudo`。
+
+> `cinnamon` 包已自带设置中心（System Settings）、`nemo` 文件管理器、`muffin` 窗口管理器、`cinnamon-screenshot` 截图、`cinnamon-menu-editor` 菜单编辑器等，下面不再重复。参考目录里的 `mate-*` / `metacity` 是 MATE 桌面的组件，与 Cinnamon 无关，无需安装。
+
+### A. Mint 自家 X-Apps（Arch / Manjaro 官方仓库可直接装）
+
+```
+pacman -S xed          # Xed 文本编辑器，编辑文本用
+pacman -S xreader      # Xreader 文档查看器，看 PDF / PS / EPUB 用
+pacman -S xviewer      # Xviewer 图片查看器，浏览和旋转图片用
+pacman -S velocitty    # Velocitty 终端，命令行用（第 3 节已装）
+pacman -S unfold       # Unfold 归档管理器，解压和压缩用
+pacman -S thingy       # Thingy 最近文档，快速打开常用文件用
+pacman -S sticky       # Sticky 便签，在桌面记便签用
+pacman -S superlight   # Superlight 系统监视器，查看资源和进程用
+```
+
+### B. Mint 里预装、Arch 官方仓库也有的通用应用
+
+```
+pacman -S blueman               # 蓝牙管理器，连接蓝牙设备用
+pacman -S gparted               # GParted 分区编辑器，创建和调整分区用
+pacman -S gnome-disk-utility    # 磁盘工具，格式化、挂载、看 SMART 用（第 3 节已装）
+pacman -S baobab                # 磁盘占用分析，查看文件夹大小用（第 3 节已装）
+pacman -S gnome-system-monitor  # 系统监视器，查看进程和资源用
+pacman -S gnome-calculator      # 计算器，算术和科学计算用
+pacman -S gnome-calendar        # 日历，管理日程用
+pacman -S simple-scan           # 文档扫描，连接扫描仪用
+pacman -S file-roller           # 归档管理器，解压压缩包用（与 unfold 二选一）
+pacman -S gnome-font-viewer     # 字体查看器，预览系统字体用
+pacman -S remmina               # 远程桌面客户端，RDP / VNC 连接用
+pacman -S gufw                  # 防火墙配置，管理 ufw 规则用
+pacman -S gucharmap             # 字符映射表，输入特殊符号用
+pacman -S seahorse              # 密码和密钥管理，管理 GPG 密钥用
+pacman -S timeshift             # 系统快照与还原，备份系统用（替代 mintbackup）
+pacman -S orca                  # 屏幕阅读器，无障碍朗读用
+pacman -S onboard               # 屏幕软键盘，触摸屏输入用
+pacman -S system-config-printer # 打印机配置，设置 CUPS 打印机用
+pacman -S xterm                 # XTerm 终端，最简终端用
+pacman -S gnome-online-accounts # 在线账户，接入云账号用
+pacman -S texinfo               # info 文档查看器，读 TexInfo 手册用
+pacman -S xdg-user-dirs-gtk     # 用户目录本地化，把「桌面/下载」等目录名翻成中文用
+pacman -S fcitx5 fcitx5-chinese-addons fcitx5-configtool # Fcitx5 中文输入法及配置，输入中文用
+```
+
+### C. Mint 独有程序 → Arch / Manjaro 替代版
+
+`mint*` 系列只在 Linux Mint 自己的仓库里，Arch 官方仓库没有同名包。对照如下（"命令"列可直接执行）：
+
+| Mint 程序                   | 用途                   | Arch / Manjaro 替代命令                                                       |
+| ------------------------- | -------------------- | ------------------------------------------------------------------------- |
+| mintinstall               | 软件管理器                | `pacman -S` 命令行；图形前端装 AUR `pamac`（Manjaro 自带 pamac）                       |
+| mintupdate                | 更新管理器                | `pacman -Syu`                                                             |
+| mintsources               | 软件源配置                | 编辑 `/etc/pacman.conf`；Manjaro 用 `pacman-mirrors -f 5`                     |
+| mintbackup                | 备份工具                 | `pacman -S timeshift`，或用 `rsync`                                          |
+| mintdrivers               | 驱动管理器                | Manjaro 用 `mhwd -l` / `mhwd -a pci free 0300`；Arch 手动装驱动                  |
+| mintreport                | 系统报告 / 故障排查          | `pacman -S gnome-system-monitor` + `journalctl -b -p err`                 |
+| mintsysadm                | 用户与系统管理              | `useradd` / `passwd` / `usermod`；图形前端用 AUR `gnome-system-tools`           |
+| mintlocale                | 语言设置                 | `localectl set-locale LANG=zh_CN.UTF-8` + `locale-gen`                    |
+| mintwelcome               | 欢迎界面                 | 无对应，跳过                                                                    |
+| captain                   | 安装 `.deb` 包          | `pacman -U <包文件>`（Arch 包是 `.pkg.tar.zst`）                                 |
+| debian-installer-launcher | 装系统到磁盘               | 本仓库 `test/install-iso-to-disk.sh` 或 `archinstall`                         |
+| boot-repair               | 启动修复                 | AUR `boot-repair`；或手动 `grub-install` + `grub-mkconfig`                    |
+| hplj1020                  | HP 1018/1020 加纸后重新激活 | AUR `foo2zjs`                                                             |
+| lightdm-settings          | 登录窗口设置               | AUR `lightdm-settings`（依赖 `lightdm-slick-greeter`）                        |
+| pix                       | 图片整理与导入              | AUR `pix`；或用官方仓库的 `pacman -S xviewer`                                     |
+| mintstick                 | U 盘镜像写入 / 格式化        | `gnome-disk-utility` 的 Disk Image Writer；或 AUR `mintstick` / `ventoy`exit |
+| fingwit                   | 指纹配置                 | `pacman -S fprintd`；AUR `fingwit` 在 Arch 上有兼容问题，优先 fprintd                |
+| bulky                     | 批量重命名                | AUR `bulky`；或用 `pacman -S thunar` 的批量重命名功能                                |
+| drawing                   | 简单画图涂鸦               | `pacman -S drawing`（extra；若源里没有则用 AUR 同名包）                                |
+
+**AUR 包怎么装**：上表标"AUR"的包不在官方仓库。基础 ISO 里先装好编译环境再装一个 AUR 助手，之后 `yay -S <包名>` 即可：
+
+```
+pacman -S --noconfirm base-devel git
+su - liveuser   # AUR 不能以 root 编译；若还没建 liveuser，先按第 4 节创建
+git clone https://aur.archlinux.org/yay-bin.git
+cd yay-bin && makepkg -si
+```
+
+> Manjaro 的源通常已收录上表多数 AUR 包（含 chaotic-aur），先直接 `pacman -S <包名>` 试，装不上再走 AUR。
 
 ## 10. 验证清单
 
