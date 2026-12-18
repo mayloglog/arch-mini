@@ -37,7 +37,7 @@ docker run -it --rm --privileged \
   -e LANGUAGES=zh_CN.UTF-8 \
   -e MANJARO_BRANCH=stable \
   -e ENABLE_SSH=1 \
-  -e CI=1 \
+  -e CI=0 \
   archlinux:base bash -lc '
     set -e
     pacman -Syu --noconfirm --needed \
@@ -60,7 +60,7 @@ docker run -it --rm --privileged \
 | `ENABLE_SSH` | `1` 装 SSH 且 root 密码为 `root`；`0` 纯控制台、root 空密码 |
 | `LANGUAGES` | Live 系统默认语言，如 `zh_CN.UTF-8` |
 | `SQUASHFS_COMPRESSION` | `xz` / `zstd` / `gzip` / `lzo` |
-| `CI=1` | 不复用宿主 pacman 缓存，每轮全新下载 |
+| `CI` | `1` = 不复用 pacman 缓存、每轮全新下载（CI 用）；`0` 或**不设置** = 复用项目内 `pacman-cache/`，见第 7 节 |
 
 ## 4. 交互式定制（容器里装桌面再打包）
 
@@ -68,7 +68,7 @@ docker run -it --rm --privileged \
 
 ```bash
 docker run -it --rm --privileged \
-  -v "$PWD:/workspace" -e TARGET_DISTRO=archlinux -e CI=1 \
+  -v "$PWD:/workspace" -e TARGET_DISTRO=archlinux -e CI=0 \
   archlinux:base bash -lc '
     set -e
     pacman -Syu --noconfirm --needed \
@@ -98,7 +98,24 @@ exit                 # 退出容器
 - **容器镜像与可写层**：由 Docker 管，默认在 `/var/lib/docker`，与项目无关。清理用 `docker image rm archlinux:base` 或 `docker system prune`。
 - **属主**：容器内 `chown -R builder:builder /workspace` 改的是宿主机上这些文件的属主，回到 Ubuntu 后可能需要 `sudo chown -R "$USER"` 才能直接操作。
 
-## 6. 关键约束与踩坑
+## 6. 复用 pacman 缓存加速重复构建
+
+`build.sh` 用两个变量决定是否复用下载好的包（`use_local_cache()`）：
+
+```
+KEEP_DOWNLOADED_PKGS == "1"  且  CI != "1"   →  启用项目内 pacman-cache/
+```
+
+- `KEEP_DOWNLOADED_PKGS` 默认就是 `1`（`make menuconfig` 可改），不用动。
+- 关键是 `CI`：**设成 `0` 或干脆不传**（默认值为 0），就会启用本地缓存；设成 `1` 则故意全新下载。
+
+启用后，缓存落在宿主机项目的 `pacman-cache/pkg/`，通过 bind mount 进 chroot。下次在同一目录重跑（即使换了容器），已下载的包直接复用，pacstrap 只补缺失的包。`make clean` 不会删除 `pacman-cache/`，所以缓存能跨清理保留。
+
+**容器场景要点**：因为缓存目录在挂载的 `/workspace` 里，务必用 `-v "$PWD:/workspace"` 挂项目目录（而不是容器内临时路径），否则退出 `--rm` 容器后缓存随可写层丢失。想完全忽略旧缓存重新下载时，删掉宿主机 `pacman-cache/` 或临时设 `CI=1`。
+
+> CI 仍建议保持 `CI=1`：每轮全新环境，避免缓存污染与容量膨胀。只有本地容器反复构建同一 profile 时才需要 `CI=0`。
+
+## 7. 关键约束与踩坑
 
 1. **`--privileged` 不能省**：脚本里有 `chroot`、bind mount、`mount -B /dev /run`，普通容器权限不够。
 2. **不要用 root 直接跑 build.sh**：`make bootstrap` 会检查 `id -u`；建带 NOPASSWD sudo 的 `builder` 用户再 `su` 过去，与 CI 保持一致。
