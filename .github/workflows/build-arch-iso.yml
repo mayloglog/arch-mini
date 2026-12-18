@@ -1,17 +1,8 @@
 name: Build Arch base ISO
 
 on:
-  push:
-    branches: [main, master]
-    paths:
-      - 'args.sh'
-      - 'build.sh'
-      - 'shared.sh'
-      - 'makefile'
-      - 'clean_all.sh'
-      - 'mods/**'
-      - 'profiles/**'
-      - '.github/workflows/build-arch-iso.yml'
+  # Manual trigger only. Pushing/syncing no longer starts a build automatically.
+  # Run from the Actions tab -> "Build Arch base ISO" -> "Run workflow".
   workflow_dispatch:
     inputs:
       distro:
