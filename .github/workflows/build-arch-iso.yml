@@ -48,6 +48,20 @@ on:
           - es_ES.UTF-8
           - ru_RU.UTF-8
           - pt_BR.UTF-8
+      manjaro_branch:
+        description: Manjaro repository branch (only used when distro = manjaro)
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - testing
+          - unstable
+      enable_ssh:
+        description: Install SSH server and set root password (off = console-only ISO)
+        required: true
+        default: true
+        type: boolean
 
 concurrency:
   group: arch-mini-build
@@ -57,6 +71,11 @@ env:
   TARGET_DISTRO: ${{ inputs.distro || 'archlinux' }}
   SQUASHFS_COMPRESSION: ${{ inputs.compression || 'xz' }}
   LANGUAGES: ${{ inputs.language || 'en_US.UTF-8' }}
+  MANJARO_BRANCH: ${{ inputs.manjaro_branch || 'stable' }}
+  # Build.sh expects 1/0. Boolean input (or empty on push) means enabled;
+  # only an explicit "false" disables SSH. Comparison to the string 'false'
+  # is robust for both boolean-false and push-with-no-inputs.
+  ENABLE_SSH: ${{ inputs.enable_ssh == 'false' && '0' || '1' }}
   CI: '1'
 
 jobs:
@@ -77,6 +96,8 @@ jobs:
             -e TARGET_DISTRO="${{ env.TARGET_DISTRO }}" \
             -e SQUASHFS_COMPRESSION="${{ env.SQUASHFS_COMPRESSION }}" \
             -e LANGUAGES="${{ env.LANGUAGES }}" \
+            -e MANJARO_BRANCH="${{ env.MANJARO_BRANCH }}" \
+            -e ENABLE_SSH="${{ env.ENABLE_SSH }}" \
             -e CI="${{ env.CI }}" \
             archlinux:base \
             bash -lc '
