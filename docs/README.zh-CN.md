@@ -106,3 +106,4 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 - Calamares（GUI 安装）方案调研：是否需要脚本、网上现成方案对比、arch-mini 两 profile 的适配差异与路线选择，见 [docs/calamares-research.zh-CN.md](calamares-research.zh-CN.md)。
 - 给 ISO 打包 Calamares GUI 安装器（GUI 分区/格式化/挂载/用户密码 + 解包 squashfs + 收尾脚本），含把安装器装进 rootfs 再打 ISO 的完整步骤，见 [docs/calamares-installer.zh-CN.md](calamares-installer.zh-CN.md)；实现在仓库 `calamares/` 目录。
 - 用 SSH 调试 VirtualBox 虚拟机、从 Windows 同步工程目录，见 [docs/vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)（含 openssh 安装、端口转发、scp 同步与属主/嵌套坑）。
+- 在 Ubuntu 等非 Arch 宿主上用容器构建（archlinux:base + --privileged + 非 root 构建用户），全自动与交互式两种流程、产物位置与踩坑，见 [docs/container-build.zh-CN.md](container-build.zh-CN.md)。
