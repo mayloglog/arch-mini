@@ -35,6 +35,25 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 
 根文件系统保留在 `new_building_os/`。`make chroot` 在目录不存在时会先从头构建，再打开交互式 root shell（挂载 `/dev`、`/run`、`/proc`、`/sys`、`/dev/pts`，退出时自动卸载）。修改完成后，`make iso` 会基于最终 rootfs 重建 initramfs、重新压缩 squashfs 并生成 ISO；它不会重跑 pacstrap 或 mods，手动修改不会被覆盖。
 
+### 用 Cubic-Omni 定制 ISO（图形界面）
+
+如果你更习惯图形化操作，而不是 `make chroot` → `make iso` 的命令行流程，可以用 [Cubic-Omni](https://github.com/mayloglog/cubic-omni) 直接重新打包 arch-mini 生成的 ISO。它是 maylog 维护的 Cubic（Custom Ubuntu ISO Creator）分支，在保留原版 Debian 行为的基础上新增了 **Arch/Manjaro archiso**（以及 Fedora）支持。它以 `cubic-omni` 为包名与原来的 `cubic` 并存，有独立命令（`cubic-omni`）、菜单项和配置文件目录（`~/.config/cubic-omni/`）。
+
+先按宿主发行版安装对应包（Arch/Manjaro 用 `.pkg.tar.zst`、Debian/Ubuntu 用 `.deb`、Fedora/RHEL 用 `.rpm`——见该仓库的 GitHub Actions 产物及其 `docs/BUILD.md`），然后：
+
+1. 运行 `cubic-omni`，选择项目目录。
+2. 选择 **Arch / Manjaro** 发行版系列。这个系列是在 Project 页面**手动选择**的，不会根据 ISO 文件名猜测。
+3. 把 `dist/` 里生成的 ISO 选为源镜像。
+4. **Extract（解包）**——archiso 布局会自动识别（`arch/x86_64/airootfs.sfs`、`arch/boot/x86_64/vmlinuz`、`initramfs.img`、`boot/<uuid>.uuid`）。
+5. **Customize（定制）**——在 chroot 终端里装包、改配置。Packages 页面从 `var/lib/pacman/local/*/desc` 离线读取已安装包，无需 `pacman` 或联网；删除包会在重新打包前用 `pacman -R --noconfirm --nodeps` 应用。
+6. **Generate（生成）**——Cubic-Omni 重新压缩 squashfs、重算 `airootfs.sha512`；如果改了卷标，还会重命名 `boot/<uuid>.uuid` 标记，并改写 GRUB 与 syslinux 配置里的 `archisosearchuuid=`。
+
+注意事项：
+
+- 生成阶段需要桌面 GUI 会话。纯 SSH、无图形界面的机器可以做识别，但无法最终产出 ISO。
+- 内核选择会写入 archiso 固定的引导路径，**不会**添加 Debian casper 的 `boot=` 参数。在 chroot 里升级内核后，请把 Kernel 页的来源切到 chroot 内核再重新生成。
+- 这是本项目 `make chroot` → `make iso` 流程之外的另一种方式，后者仍是主要的脚本化路径。Cubic-Omni 也能打开 **Manjaro 官方** ISO（四层 squashfs）：它会把各层合并成单个 `rootfs.sfs`，并重算 `rootfs.md5`。
+
 ### 项目结构
 
 - `args.sh` — 标识、发行版、缓存、压缩方式、内核参数（`KERNEL_PARAMS` 默认 `cow_spacesize=4G`）等配置的唯一真值源。

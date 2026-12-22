@@ -35,6 +35,25 @@ First build: `make bootstrap` → `make customize` → `make`; daily iteration: 
 
 The root filesystem lives in `new_building_os/`. If the directory is missing, `make chroot` builds it from scratch first, then opens an interactive root shell (mounting `/dev`, `/run`, `/proc`, `/sys`, `/dev/pts`, auto-unmounted on exit). Once done, `make iso` rebuilds the initramfs from the final rootfs, repacks squashfs and produces the ISO; it does not rerun pacstrap or mods, so manual changes are preserved.
 
+### Customizing an ISO with Cubic-Omni (GUI)
+
+If you prefer a graphical workflow over `make chroot` → `make iso`, [Cubic-Omni](https://github.com/mayloglog/cubic-omni) can repackage arch-mini ISOs directly. It is a fork of Cubic (Custom Ubuntu ISO Creator) maintained by maylog that adds **Arch/Manjaro archiso** (and Fedora) support while keeping the original Debian behavior. It installs as `cubic-omni` alongside the original `cubic`, with its own command (`cubic-omni`), menu entry and config directory (`~/.config/cubic-omni/`).
+
+Install the package for your host (`.pkg.tar.zst` for Arch/Manjaro, `.deb` for Debian/Ubuntu, `.rpm` for Fedora/RHEL — see the repository's GitHub Actions artifacts and its `docs/BUILD.md`), then:
+
+1. Run `cubic-omni` and choose a project directory.
+2. Select the **Arch / Manjaro** distribution family. It is chosen explicitly on the Project page, never guessed from the ISO file name.
+3. Pick the ISO from `dist/` as the source image.
+4. **Extract** — the archiso layout is detected automatically (`arch/x86_64/airootfs.sfs`, `arch/boot/x86_64/vmlinuz`, `initramfs.img`, `boot/<uuid>.uuid`).
+5. **Customize** in the chroot terminal. The Packages page reads installed packages offline from `var/lib/pacman/local/*/desc`, so it works without `pacman` or network access; removals are applied with `pacman -R --noconfirm --nodeps` before repacking.
+6. **Generate** — Cubic-Omni repacks the squashfs, recalculates `airootfs.sha512`, and if you changed the volume label, renames the `boot/<uuid>.uuid` marker and rewrites `archisosearchuuid=` in both GRUB and syslinux configs.
+
+Notes:
+
+- Generation needs a desktop GUI session. A headless SSH-only host can run detection but cannot finish producing the ISO.
+- Kernel selection writes to archiso's fixed boot paths and never adds the Debian casper `boot=` parameter. After upgrading the kernel inside the chroot, switch the Kernel page source to the chroot kernel and regenerate.
+- This is an alternative to this project's own `make chroot` → `make iso` flow, which remains the primary, script-driven path. Cubic-Omni can also open **Manjaro official** ISOs (four-layer squashfs): it merges the layers into one `rootfs.sfs` and recalculates `rootfs.md5`.
+
 ### Project structure
 
 - `args.sh` — single source of truth for identity, distro, cache, compression, kernel parameters (`KERNEL_PARAMS` defaults to `cow_spacesize=4G`) and more.
