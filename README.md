@@ -27,7 +27,7 @@ The artifacts land in `dist/`: the ISO and its matching `.sha256` checksum. Ever
 
 The recommended workflow is: `make cfg` to set your system parameters → `make chroot` to generate a minimal chroot base from those parameters → inside the chroot, install the desktop environment and packages you need and configure your own system and working environment → exit the chroot, then use `make iso` to pack everything into an ISO.
 
-The system does not include an ISO installer; you need to arrange installation yourself. See [docs/calamares-research.zh-CN.md](docs/calamares-research.zh-CN.md).
+Because the official Arch/Manjaro installer requires you to write its configuration yourself, this project bundles a ready-to-use installer: during the `make chroot` stage, manually copy the `calamares/` folder into the chroot and run `install.sh` to add an **Install Linux** installer to the ISO (a single menu entry). See [docs/calamares-installer.zh-CN.md](docs/calamares-installer.zh-CN.md); for the design research see [docs/calamares-research.zh-CN.md](docs/calamares-research.zh-CN.md).
 
 First build: `make bootstrap` → `make customize` → `make`; daily iteration: `make chroot` → `make iso`.
 

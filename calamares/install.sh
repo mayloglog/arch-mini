@@ -2,12 +2,14 @@
 # install.sh -- install the arch-mini Calamares installer INTO A ROOTFS.
 # Run this against new_building_os/ from the Arch/manjaro build host, either:
 #   (a) after `make chroot` (rootfs mounted), or
-#   (b) from inside a live chroot as: /root/calamares-bundle/install.sh --in-chroot
+#   (b) from inside a live chroot as: bash /root/calamares-bundle/install.sh
 #
 # It installs the calamares package, copies config + scripts to their system
 # paths, and creates a desktop launcher. You then run `make iso` to bake it in.
 #
 # Usage:
+#   bash install.sh                                   # inside a chroot (auto-detected)
+#   bash install.sh --live                            # install into the current Live system (preview)
 #   sudo bash calamares/install.sh /path/to/new_building_os
 #   sudo bash calamares/install.sh --in-chroot        # from inside the chroot
 set -euo pipefail
@@ -19,13 +21,29 @@ die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
 IN_CHROOT=0
 ROOTFS=""
-if [[ "${1:-}" == "--in-chroot" ]]; then
+ARG="${1:-}"
+if [[ "$ARG" == "--live" ]]; then
+    # Install into the current Live system itself (for previewing the GUI).
+    # No chroot guard: the caller explicitly opted in to modifying this system.
+    IN_CHROOT=1
+    ROOTFS="/"
+    [[ $EUID -eq 0 ]] || die "run as root"
+elif [[ -z "$ARG" || "$ARG" == "--in-chroot" ]]; then
+    # No argument: install into the current chroot. Guard against accidentally
+    # running on the build host: /proc/1/root resolves to the chroot root,
+    # which differs from "/" when we are actually chrooted.
+    if [[ -z "$ARG" ]]; then
+        root_id="$(stat -c '%d:%i' / 2>/dev/null || true)"
+        pid1_root_id="$(stat -c '%d:%i' /proc/1/root 2>/dev/null || true)"
+        [[ -n "$root_id" && -n "$pid1_root_id" && "$root_id" != "$pid1_root_id" ]] || \
+            die "not inside a chroot; for host mode pass the rootfs path: sudo bash $0 <rootfs-dir>"
+    fi
     IN_CHROOT=1
     ROOTFS="/"
     [[ $EUID -eq 0 ]] || die "run as root inside the chroot"
 else
-    ROOTFS="${1:-}"
-    [[ -n "$ROOTFS" && -d "$ROOTFS" ]] || die "usage: $0 <rootfs-dir> | --in-chroot"
+    ROOTFS="$ARG"
+    [[ -d "$ROOTFS" ]] || die "usage: $0 [<rootfs-dir> | --in-chroot]"
     [[ $EUID -eq 0 ]] || die "please run with sudo"
     ROOTFS="$(cd "$ROOTFS" && pwd)"
 fi
@@ -68,21 +86,35 @@ for s in calamares-before calamares-final; do
     fi
 done
 
-# --- 4. desktop launcher on the live desktop -------------------------------
-log "creating desktop launcher"
-DESKTOP_FILE='[Desktop Entry]
+# --- 4. single desktop launcher on the live desktop ------------------------
+# Manjaro's calamares package ships calamares.desktop ("Install Manjaro Linux").
+# Overwrite that single entry instead of adding a second launcher, so the menu
+# shows only ONE installer. Keep the package's pkexec wrapper when available.
+log "creating single desktop launcher"
+if (( IN_CHROOT )); then
+    APP_DIR="/usr/share/applications"
+    POLKIT_WRAPPER="/usr/bin/calamares_polkit"
+else
+    APP_DIR="$ROOTFS/usr/share/applications"
+    POLKIT_WRAPPER="$ROOTFS/usr/bin/calamares_polkit"
+fi
+EXEC_LINE='Exec=calamares'
+[[ -x "$POLKIT_WRAPPER" ]] && EXEC_LINE='Exec=/usr/bin/calamares_polkit %f'
+DESKTOP_FILE="[Desktop Entry]
 Type=Application
-Name=Install arch-mini
-Comment=Install arch-mini to disk
-Exec=calamares
+Name=Install Linux
+Comment=Install Linux to disk
+$EXEC_LINE
 Icon=system-installer
 Terminal=false
 Categories=System;
-'
-if (( IN_CHROOT )); then
-    printf '%s' "$DESKTOP_FILE" > /usr/share/applications/arch-mini-install.desktop
-else
-    printf '%s' "$DESKTOP_FILE" > "$ROOTFS/usr/share/applications/arch-mini-install.desktop"
-fi
+"
+mkdir -p "$APP_DIR"
+rm -f "$APP_DIR/arch-mini-install.desktop"
+printf '%s' "$DESKTOP_FILE" > "$APP_DIR/calamares.desktop"
 
-log "done. Now run: make iso  (then boot the ISO and click 'Install arch-mini')"
+if [[ "$ARG" == "--live" ]]; then
+    log "done. Launch 'Install Linux' from the desktop, or run: calamares"
+else
+    log "done. Now run: make iso  (then boot the ISO and click 'Install Linux')"
+fi

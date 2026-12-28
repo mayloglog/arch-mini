@@ -27,7 +27,7 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 
 推荐工作流程为：`make cfg`自定义系统参数→`make chroot`按你的参数生成最小化chroot底座→在chroot中安装你自己需要的桌面环境、包，配置你自己的系统设置、工作环境→退出chroot，使用`make ISO`打包成ISO。
 
-系统中不包含ISO安装器，你需要自己配置安装，见 [docs/calamares-research.zh-CN.md](calamares-research.zh-CN.md)。
+因为 Arch/Manjaro 官方安装器需要自写配置，本工程附带一个已经写好、可以直接使用的安装器：在 chroot 阶段手动拷贝 `calamares/` 文件夹到 chroot 中，直接运行 `install.sh` 即可为 ISO 添加一个名为 **Install Linux** 的安装器（菜单中只保留这一个入口）。详见 [calamares-installer.zh-CN.md](calamares-installer.zh-CN.md)，方案调研见 [calamares-research.zh-CN.md](calamares-research.zh-CN.md)。
 
 首次构建流程为 `make bootstrap` → `make cfg` → `make`，日常迭代为 `make chroot` → `make iso`。
 

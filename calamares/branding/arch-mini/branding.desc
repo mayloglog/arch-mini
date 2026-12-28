@@ -1,30 +1,41 @@
 # Calamares branding component for arch-mini.
-# Only text fields are used so no image assets are required; Calamares
-# falls back to its built-in icons when productLogo/productIcon are empty.
+# Text-only branding: no image assets or QML slideshow files required.
 ---
 componentName: "arch-mini"
-title: "arch-mini Installer"
-productName: "arch-mini"
-version: "1.0"
-versionName: "1.0"
-shortProductName: "arch-mini"
-shortVersion: "1.0"
-shortVersionName: "1.0"
-productLogo: ""
-productIcon: ""
-productSlogan: "A minimal Arch Linux / Manjaro live system"
-description: "Install arch-mini to disk with Calamares."
-webSite: "https://github.com/arch-mini"
 
-# Labels on the main installer buttons.
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+
+windowExpanding: normal
+windowSize: 800px,520px
+windowPlacement: center
+
+sidebar: widget
+navigation: widget
+
 strings:
-  show: "Install"
-  next: "Next"
-  back: "Back"
-  cancel: "Cancel"
-  done: "Done"
+  productName: "arch-mini"
+  shortProductName: "arch-mini"
+  version: "1.0"
+  shortVersion: "1.0"
+  versionedName: "arch-mini 1.0"
+  shortVersionedName: "arch-mini 1.0"
+  bootloaderEntryName: "arch-mini"
+  productUrl: ""
+  supportUrl: ""
+  knownIssuesUrl: ""
+  releaseNotesUrl: ""
+  donateUrl: ""
+
+images:
+  productIcon: "icon.svg"
+  productLogo: "icon.svg"
+
+# No slideshow assets: empty list satisfies the required key with a blank
+# progress page during the execution phase.
+slideshow: []
 
 style:
-  sidebarBackground: "#232629"
-  sidebarText: "#ffffff"
-  sidebarTextSelect: "#3daee9"
+  SidebarBackground: "#232629"
+  SidebarText: "#ffffff"
+  SidebarBackgroundCurrent: "#3daee9"

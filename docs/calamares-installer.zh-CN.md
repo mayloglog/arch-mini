@@ -83,7 +83,7 @@ TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro
 `make chroot` 挂好 rootfs、应用 mods 后给你一个交互 shell。在 **chroot 内**执行：
 
 ```bash
-bash /root/calamares-bundle/install.sh --in-chroot
+bash /root/calamares-bundle/install.sh      # 无参数即自动识别 chroot；--in-chroot 仍兼容
 
 # 确认安装成功
 pacman -Q calamares kpmcore
@@ -92,12 +92,12 @@ ls /etc/calamares/settings.conf /usr/local/bin/calamares-final
 exit    # 退出 chroot
 ```
 
-`install.sh --in-chroot` 做四件事：
+`install.sh` 无参数时通过 `/proc/1/root` 与 `/` 的 inode 差异自动判定处于 chroot，做四件事：
 
 - `pacman -S --noconfirm --needed calamares kpmcore`（要求 keyring 正常）。
 - 复制 `settings.conf`、`modules/`、`branding/` 到 `/etc/calamares/`。
 - 复制 `calamares-before`、`calamares-final` 到 `/usr/local/bin/` 并设 0755。
-- 写 `/usr/share/applications/arch-mini-install.desktop`，桌面出现“Install arch-mini”图标。
+- 覆写 `/usr/share/applications/calamares.desktop`（Manjaro 的 `calamares` 包自带，原名“Install Manjaro Linux”），改为中性的“Install Linux”，并删除旧的 `arch-mini-install.desktop`；桌面菜单里只保留**一个**安装器入口，且保留包自带的 `calamares_polkit` 提权包装。
 
 > 若 rootfs 已在 chroot 里装好桌面/中文（`test/install-cinnamon.sh`），顺序无所谓：安装器与桌面互不影响，最后一起打进 ISO。
 > 若 `pacman -S calamares` 报签名错误，先在 chroot 内 `pacman-key --init && pacman-key --populate`（manjaro 加 `manjaro`）；本项目 `build.sh` 已在新 rootfs 做过，通常不会再遇到。
@@ -132,7 +132,7 @@ TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro
 ## 4. 使用 ISO 安装到磁盘（用户视角）
 
 1. 用 ISO 启动，进入桌面（liveuser 自动登录）。
-2. 打开桌面的 **“Install arch-mini”** 启动器（或终端 `calamares`）。
+2. 打开桌面的 **“Install Linux”** 启动器（或终端 `calamares`）。
 3. 依次填写：语言 → 键盘 → 分区 → 用户（用户名/密码）→ 摘要。
    - **分区**：至少给 `/`；UEFI 还需一个 FAT32 分区挂载 `/boot/efi`。可用“擦盘”向导自动建 EFI(512M)+root。
    - 选“手动分区”时可自定义大小、文件系统与挂载点，正是这套方案的卖点。
@@ -171,7 +171,9 @@ whoami                                       # GUI 创建的用户
 
 ## 6. 已知边界与待验证
 
-- **本环境未做实机 GUI 全流程验证**：Calamares 配置格式、脚本逻辑、打包路径已按上游格式核对并静态校验，但“在 VBox 里用 GUI 分区→安装→重启进磁盘”需你在构建机上实测一次。
+- **已在 Live CD 上实测 GUI 启动与模块加载**（Calamares 3.4.2）：`settings.conf` 补齐必需键 `hide-back-and-next-during-exec`、`quit-at-end`；`branding.desc` 补齐 `slideshow`、`images`、`productIcon`/`productLogo`（配套 `icon.svg`，缺失会在 `Branding.cpp` 触发 Qt 断言崩溃）；`partition.conf` 使用 `defaultFileSystemType`；exec 序列删除不存在的 `services-systemd` 模块。启动后 56 个模块加载正常、可见欢迎页与分区页，仅剩 `os-prober` 与"尚未选择分区方案"等 Live 环境预期提示。
+- **尚未完成真实装盘全流程**：用 GUI 分区 → 解包 squashfs → `calamares-final` 收尾 → 重启进磁盘，仍需你在测试机上实测一次。
+- **在 Live 系统里预览 GUI**：把 `calamares/` 放进系统后执行 `bash install.sh --live`（跳过 chroot 守卫，直接装进当前 Live 系统，重启即失效）；正式打 ISO 仍按第 3 节装进 rootfs。
 - **模块名随版本增删**：`settings.conf` 里的 `networkcfg` / `services-systemd` / `hwclock` 等在不同 Calamares 版本可能改名。若启动报“module not found”，用 `calamares -d` 看 Modules 页，删掉缺失模块即可（不影响核心流程）。
 - **`unpackfs` 路径**：写死为 `/run/archiso/bootmnt/arch/boot/x86_64/airootfs.sfs`（arch-mini 实际布局）。若构建流程改了 `archisobasedir` 或安装目录，需同步改 `modules/unpackfs.conf`。
 - **路线甲的固有限制**：解包 squashfs 装出的系统不受 ArchWiki “受支持安装方法” 背书；内核无包管理记录，`pacman -Syu` 升内核时需留意（见调研报告路线甲缺点）。若要长期交付，按调研报告路线乙改为 pacstrap 全新安装。
