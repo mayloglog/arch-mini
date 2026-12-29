@@ -58,16 +58,52 @@ else
     ROOTFS="$(cd "$ROOTFS" && pwd)"
 fi
 
+# --- 0b. detect distro to adapt the installer branding ----------------------
+# /etc/os-release is authoritative; the *-release files are a fallback.
+# arch-mini -> arch-mini, manjaro-mini -> manjaro-mini (Calamares requires
+# componentName, the branding directory name and settings.conf to match).
+detect_distro() {
+    local osrel="${ROOTFS%/}/etc/os-release"
+    local id=""
+    [[ -f "$osrel" ]] && id="$(sed -n 's/^ID=//p' "$osrel" | head -1 | tr -d '"')"
+    if [[ "$id" == "manjaro" || -f "${ROOTFS%/}/etc/manjaro-release" ]]; then
+        DISTRO="manjaro"
+        BRAND="manjaro-mini"
+    elif [[ "$id" == "arch" || -f "${ROOTFS%/}/etc/arch-release" ]]; then
+        DISTRO="arch"
+        BRAND="arch-mini"
+    else
+        die "cannot detect distro: expected ID=arch|manjaro in $osrel"
+    fi
+    log "detected distro: $DISTRO (branding: $BRAND)"
+}
+detect_distro
+
 # --- 1. install the calamares package (needs a working keyring in rootfs) ----
+# A cleaned rootfs (see docs/iso-cleanup.zh-CN.md) has no /var/lib/pacman/sync
+# database, so plain `pacman -S` fails with "target not found". Sync first.
+if ! compgen -G "${ROOTFS%/}/var/lib/pacman/sync/*.db" >/dev/null; then
+    log "pacman sync database missing, running pacman -Sy"
+    if (( IN_CHROOT )); then
+        pacman -Sy --noconfirm || die "pacman -Sy failed (check mirrorlist / network)"
+    else
+        chroot "$ROOTFS" /bin/bash -lc 'pacman -Sy --noconfirm' || \
+            die "pacman -Sy failed (check mirrorlist / network)"
+    fi
+fi
 log "installing calamares package"
 if (( IN_CHROOT )); then
-    pacman -S --noconfirm --needed calamares kpmcore
+    pacman -S --noconfirm --needed calamares kpmcore || {
+        warn "pacman -S calamares failed (keyring/mirror?). Retry with:"
+        warn "  pacman -Sy && pacman-key --init && pacman-key --populate"
+        die "cannot install calamares"
+    }
 else
     # Reuse the host's pacman cache, like build.sh does.
     chroot "$ROOTFS" /bin/bash -lc \
         'pacman -S --noconfirm --needed calamares kpmcore' || {
         warn "pacman -S calamares failed (keyring/mirror?). Retry with:"
-        warn "  chroot $ROOTFS /bin/bash -lc 'pacman-key --init && pacman-key --populate'"
+        warn "  chroot $ROOTFS /bin/bash -lc 'pacman -Sy && pacman-key --init && pacman-key --populate'"
         die "cannot install calamares"
     }
 fi
@@ -83,8 +119,23 @@ copy_tree() {
     fi
 }
 
-log "copying /etc/calamares config + branding"
+log "copying /etc/calamares config + branding ($BRAND)"
 copy_tree "$BUNDLE_DIR" /etc/calamares
+
+# Replace the bundled arch-mini branding with the one matching the detected
+# distro. Remove any branding dir left by a previous install first, otherwise
+# settings.conf and componentName would point at different directories.
+if (( IN_CHROOT )); then
+    CAL_CONF_DIR="/etc/calamares"
+else
+    CAL_CONF_DIR="$ROOTFS/etc/calamares"
+fi
+rm -rf "$CAL_CONF_DIR/branding"/*
+mkdir -p "$CAL_CONF_DIR/branding/$BRAND"
+sed "s/arch-mini/$BRAND/g" "$BUNDLE_DIR/branding/arch-mini/branding.desc" \
+    > "$CAL_CONF_DIR/branding/$BRAND/branding.desc"
+cp -a "$BUNDLE_DIR/branding/arch-mini/icon.svg" "$CAL_CONF_DIR/branding/$BRAND/icon.svg"
+sed -i "s/^branding: .*/branding: $BRAND/" "$CAL_CONF_DIR/settings.conf"
 
 # --- 3. copy helper scripts ------------------------------------------------
 log "copying helper scripts to /usr/local/bin"

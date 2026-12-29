@@ -26,7 +26,7 @@ rm -rf /root/.ssh #构建遗留的空 SSH 目录（当前为空，无密钥）
 rm -rf /root/mirror-rank #镜像测速临时目录，build.sh 已清理，若残留可删
 rm -rf /root/mods #chroot 内 mods 脚本副本，build.sh 已清理，若残留可删
 rm -f /var/lib/pacman/sync/*.part #下载中断留下的临时文件
-rm -f /var/lib/pacman/sync/*.db #镜像数据库约 9.6M，Live 内不用 pacman -S 装包时可删
+rm -f /var/lib/pacman/sync/*.db #镜像数据库约 9.6M，Live 内不用 pacman -S 装包时可删；删后若还要装包（如 Calamares 安装器），须先 pacman -Sy 重建数据库
 : > /etc/machine-id #清空固定 machine-id，避免所有 Live 实例共用同一 ID（清空而非删除）
 find / -path /var/cache/pacman -prune -o -type d -name __pycache__ -prune -exec rm -rf {} + #Python 字节码缓存，197 个目录约 85.4M；必须排除 /var/cache/pacman（宿主包缓存 bind mount）
 rm -rf /var/cache/fontconfig #字体配置缓存约 164K，首次启动可重建
@@ -62,7 +62,7 @@ rm -rf new_building_os/root/.ssh #构建遗留的空 SSH 目录（当前为空�
 rm -rf new_building_os/root/mirror-rank #镜像测速临时目录，build.sh 已清理，若残留可删
 rm -rf new_building_os/root/mods #chroot 内 mods 脚本副本，build.sh 已清理，若残留可删
 rm -f new_building_os/var/lib/pacman/sync/*.part #下载中断留下的临时文件
-rm -f new_building_os/var/lib/pacman/sync/*.db #镜像数据库约 9.6M，Live 内不用 pacman -S 装包时可删
+rm -f new_building_os/var/lib/pacman/sync/*.db #镜像数据库约 9.6M，Live 内不用 pacman -S 装包时可删；删后若还要装包（如 Calamares 安装器），须先 pacman -Sy 重建数据库
 : > new_building_os/etc/machine-id #清空固定 machine-id，避免所有 Live 实例共用同一 ID（清空而非删除）
 ```
 
