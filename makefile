@@ -31,8 +31,11 @@ fix-perms:
 	@sed -i 's/\r$$//' ./*.sh test/*.sh mods/*.sh mods/*/install.sh profiles/*/*.sh \
 	  profiles/*/packages.* profiles/*/bootstrap_packages.* \
 	  profiles/*/*.conf profiles/*/airootfs/etc/*.conf \
-	  profiles/*/airootfs/etc/mkinitcpio.d/*.preset 2>/dev/null || true
-	@chmod +x ./*.sh test/*.sh mods/*.sh mods/*/install.sh profiles/*/*.sh 2>/dev/null || true
+	  profiles/*/airootfs/etc/mkinitcpio.d/*.preset \
+	  calamares/install.sh calamares/scripts/* calamares/settings.conf \
+	  calamares/modules/*.conf calamares/branding/arch-mini/* 2>/dev/null || true
+	@chmod +x ./*.sh test/*.sh mods/*.sh mods/*/install.sh profiles/*/*.sh \
+	  calamares/install.sh calamares/scripts/* 2>/dev/null || true
 
 help:
 	@echo "Usage:"

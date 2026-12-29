@@ -19,6 +19,16 @@ log()  { printf '\033[1;32m[install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# --- 0. normalize CRLF -> LF in the whole bundle ----------------------------
+# Bundle files are often edited on Windows. A CRLF install.sh itself fails at
+# the shebang before this code can run; run `make fix-perms` first in that case.
+# Once this script is LF, normalize every other file so Calamares configs and
+# helper scripts never carry \r into the target system.
+if grep -rlq $'\r' "$BUNDLE_DIR"; then
+    log "normalizing CRLF -> LF in $BUNDLE_DIR"
+    find "$BUNDLE_DIR" -type f -exec sed -i 's/\r$//' {} + || die "failed to normalize line endings"
+fi
+
 IN_CHROOT=0
 ROOTFS=""
 ARG="${1:-}"

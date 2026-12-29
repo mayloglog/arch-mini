@@ -1,0 +1,4 @@
+# Keep LF in the repository AND in working trees on every platform.
+# Without this, core.autocrlf=true on Windows reintroduces CRLF on checkout,
+# which breaks bash shebangs in the chroot.
+* text=auto eol=lf
