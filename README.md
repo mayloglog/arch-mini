@@ -118,6 +118,7 @@ The SSH setup and the `root` password are decided by the **Auto-install SSH** qu
 - Read [docs/PITFALLS.zh-CN.md](docs/PITFALLS.zh-CN.md) before making changes, especially if you are an AI collaborator joining from another machine.
 - For temporarily installing a desktop and Chinese fonts in the Live ISO, or baking them into the ISO, see [docs/xfce-installation.zh-CN.md](docs/xfce-installation.zh-CN.md) (package names, disk space, missing `/usr/bin/X` and other pitfalls).
 - To install Cinnamon and auto-login as `liveuser` at boot (matching the official Live CD), see [docs/cinnamon-installation.zh-CN.md](docs/cinnamon-installation.zh-CN.md).
+- To style the LightDM login screen like Linux Mint (wallpaper background + translucent login card via `lightdm-slick-greeter`), see [docs/lightdm-mint-login.zh-CN.md](docs/lightdm-mint-login.zh-CN.md).
 - To install KDE Plasma (SDDM + liveuser autologin), see [docs/kde-installation.zh-CN.md](docs/kde-installation.zh-CN.md).
 - To install GNOME (GDM + liveuser autologin, Wayland/X11 pitfalls), see [docs/gnome-installation.zh-CN.md](docs/gnome-installation.zh-CN.md).
 - To change ISO information after a desktop install (system name / version / label / compression / languages — which take effect via `make iso`, which need a rootfs rebuild, and which are ignored), see [docs/iso-recustomize.zh-CN.md](docs/iso-recustomize.zh-CN.md).

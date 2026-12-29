@@ -118,6 +118,7 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 - 改动前请阅读 [docs/PITFALLS.zh-CN.md](PITFALLS.zh-CN.md)，尤其是从其他机器接手开发的 AI 协作者。
 - 在 Live ISO 中临时安装桌面与中文字体、或想固化进 ISO，见 [docs/xfce-installation.zh-CN.md](xfce-installation.zh-CN.md)（含包名、空间、`/usr/bin/X` 缺失等踩坑记录）。
 - 安装 Cinnamon 桌面并实现开机自动以 `liveuser` 登录（对齐官方 Live CD），见 [docs/cinnamon-installation.zh-CN.md](cinnamon-installation.zh-CN.md)。
+- 把 LightDM 登录界面改成 Linux Mint 风格（壁纸背景 + 半透明登录卡片，`lightdm-slick-greeter`），见 [docs/lightdm-mint-login.zh-CN.md](lightdm-mint-login.zh-CN.md)。
 - 安装 KDE Plasma 桌面（SDDM + liveuser 自动登录），见 [docs/kde-installation.zh-CN.md](kde-installation.zh-CN.md)。
 - 安装 GNOME 桌面（GDM + liveuser 自动登录、Wayland/X11 坑），见 [docs/gnome-installation.zh-CN.md](gnome-installation.zh-CN.md)。
 - 装完桌面后再次修改 ISO 信息（系统名/版本/卷标/压缩/语言，区分哪些 `make iso` 生效、哪些需重建 rootfs、哪些字段无效），见 [docs/iso-recustomize.zh-CN.md](iso-recustomize.zh-CN.md)。
