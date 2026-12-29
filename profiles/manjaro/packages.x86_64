@@ -39,6 +39,8 @@ lightdm-gtk-greeter
 wqy-zenhei
 fontconfig
 
-# Offline install-to-disk (see archlinux profile): grub + efibootmgr in rootfs
+# Offline install-to-disk (see archlinux profile): grub + efibootmgr + dosfstools
+# in rootfs. dosfstools provides mkfs.fat for FAT32/EFI (KPMCore optional dep).
 grub
 efibootmgr
+dosfstools

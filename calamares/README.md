@@ -12,7 +12,7 @@
 | 文件 | 装到 rootfs 的位置 | 作用 |
 | --- | --- | --- |
 | `settings.conf` | `/etc/calamares/settings.conf` | 模块序列、两个 shellprocess 实例、branding 指向 |
-| `modules/*.conf` | `/etc/calamares/modules/` | 分区、解包、用户、locale、前后脚本 |
+| `modules/*.conf` | `/etc/calamares/modules/` | 欢迎页分区指引（`welcome.conf`）、分区、解包、用户、locale、前后脚本 |
 | `branding/arch-mini/` | `/etc/calamares/branding/<arch-mini 或 manjaro-mini>/` | 品牌文案与 `icon.svg`（Calamares 3.4.2 必须有非空 productIcon）；`install.sh` 按 `/etc/os-release` 自动识别发行版并生成对应名称，同时更新 `settings.conf` 的 `branding:` |
 | `scripts/calamares-before` | `/usr/local/bin/calamares-before` | Live 环境准备（chroot 前） |
 | `scripts/calamares-final` | `/usr/local/bin/calamares-final` | 目标系统收尾（chroot 内） |

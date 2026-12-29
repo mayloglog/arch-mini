@@ -23,5 +23,8 @@ libnewt
 # Offline install-to-disk: ship grub + efibootmgr inside the rootfs so the
 # final ISO can install itself to a disk with no network (no pacman needed).
 # Without these, install-iso-to-disk.sh has to fetch them from the Arch mirror.
+# dosfstools provides mkfs.fat: KPMCore (Calamares) hides FAT32 from the manual
+# partitioner without it, so the EFI System Partition cannot be created.
 grub
 efibootmgr
+dosfstools

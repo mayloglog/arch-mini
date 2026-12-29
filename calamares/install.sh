@@ -91,9 +91,15 @@ if ! compgen -G "${ROOTFS%/}/var/lib/pacman/sync/*.db" >/dev/null; then
             die "pacman -Sy failed (check mirrorlist / network)"
     fi
 fi
-log "installing calamares package"
+# KPMCore only lists a filesystem in the manual partitioner when its mkfs tool
+# exists. dosfstools (FAT32), xfsprogs, btrfs-progs and f2fs-tools are merely
+# optional dependencies of kpmcore, so plain `pacman -S calamares kpmcore`
+# leaves fat32 (and hence the EFI System Partition) unavailable. Keep this list
+# in sync with userFilesystems in modules/partition.conf.
+CALAMARES_PKGS="calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools"
+log "installing calamares package + filesystem tools ($CALAMARES_PKGS)"
 if (( IN_CHROOT )); then
-    pacman -S --noconfirm --needed calamares kpmcore || {
+    pacman -S --noconfirm --needed $CALAMARES_PKGS || {
         warn "pacman -S calamares failed (keyring/mirror?). Retry with:"
         warn "  pacman -Sy && pacman-key --init && pacman-key --populate"
         die "cannot install calamares"
@@ -101,11 +107,18 @@ if (( IN_CHROOT )); then
 else
     # Reuse the host's pacman cache, like build.sh does.
     chroot "$ROOTFS" /bin/bash -lc \
-        'pacman -S --noconfirm --needed calamares kpmcore' || {
+        "pacman -S --noconfirm --needed $CALAMARES_PKGS" || {
         warn "pacman -S calamares failed (keyring/mirror?). Retry with:"
         warn "  chroot $ROOTFS /bin/bash -lc 'pacman -Sy && pacman-key --init && pacman-key --populate'"
         die "cannot install calamares"
     }
+fi
+# Guard against a broken/partial install: without mkfs.fat KPMCore hides FAT32.
+if (( IN_CHROOT )); then
+    command -v mkfs.fat >/dev/null || die "mkfs.fat missing; FAT32/EFI partition cannot be created"
+else
+    [[ -x "$ROOTFS/usr/bin/mkfs.fat" || -x "$ROOTFS/usr/sbin/mkfs.fat" ]] || \
+        die "mkfs.fat missing in $ROOTFS; FAT32/EFI partition cannot be created"
 fi
 
 # --- 2. copy configuration -------------------------------------------------
@@ -136,6 +149,19 @@ sed "s/arch-mini/$BRAND/g" "$BUNDLE_DIR/branding/arch-mini/branding.desc" \
     > "$CAL_CONF_DIR/branding/$BRAND/branding.desc"
 cp -a "$BUNDLE_DIR/branding/arch-mini/icon.svg" "$CAL_CONF_DIR/branding/$BRAND/icon.svg"
 sed -i "s/^branding: .*/branding: $BRAND/" "$CAL_CONF_DIR/settings.conf"
+
+# --- 2b. point unpackfs at the real squashfs location ----------------------
+# build.sh packs the rootfs into <ISO>/$INSTALL_DIR/$TARGET_ARCH/airootfs.sfs
+# (kernel/initrd live under $INSTALL_DIR/boot/$TARGET_ARCH, NOT the squashfs).
+# The archiso hook mounts the ISO at /run/archiso/bootmnt at boot. Rewrite the
+# template source here so changing INSTALL_DIR / TARGET_ARCH never leaves a
+# stale hardcoded path in the built ISO.
+INSTALL_DIR="${INSTALL_DIR:-arch}"
+TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
+SFS_SOURCE="/run/archiso/bootmnt/$INSTALL_DIR/$TARGET_ARCH/airootfs.sfs"
+sed -i "s|^[[:space:]]*-[[:space:]]*source: .*|  - source: \"$SFS_SOURCE\"|" \
+    "$CAL_CONF_DIR/modules/unpackfs.conf"
+log "unpackfs source: $SFS_SOURCE"
 
 # --- 3. copy helper scripts ------------------------------------------------
 log "copying helper scripts to /usr/local/bin"

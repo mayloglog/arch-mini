@@ -37,7 +37,7 @@
 | 差异点 | arch-mini 现状 | 标准 archiso / 现成方案的假设 |
 | --- | --- | --- |
 | 构建流程 | 两阶段：`build.sh --chroot` 产出可复用 rootfs，`--iso` 再打包 | `mkarchiso` 一次性从 profile 构建 |
-| squashfs 路径 | `/arch/boot/x86_64/airootfs.sfs`（见 `install-iso-to-disk.sh`） | 常见 `/arch/x86_64/airootfs.sfs`，`unpackfs` 模块默认路径需改 |
+| squashfs 路径 | `/arch/x86_64/airootfs.sfs`（见 `build.sh` / `install-iso-to-disk.sh`） | 与标准 archiso 一致；内核/initramfs 才在 `arch/boot/x86_64/` |
 | initramfs | 强制 `udev + archiso` hook（否则 Switch Root 失败，见 `PITFALLS.zh-CN.md`） | 装到磁盘后必须是**不含** archiso hook 的常规 initramfs |
 | liveuser | 开机由 `create-liveuser.service` 创建，ISO 不固化用户 | 现成脚本通常假设用户已在 ISO 里 |
 | root/SSH | root 密码默认 `root` + PAM `nullok`（为 liveuser）+ `PermitRootLogin yes`（`02-ssh-mod`） | 装盘后必须改掉默认密码，否则等于裸奔 |
@@ -50,7 +50,7 @@
 
 ### 路线甲：Calamares 解包 arch-mini 的 squashfs（GUI 版 `install-iso-to-disk.sh`）
 
-- **做什么**：`unpackfs` 模块指向 arch-mini 自己的 `/arch/boot/x86_64/airootfs.sfs`，把定制好的 rootfs 解到目标分区，`calamares-final` 复用 `install-iso-to-disk.sh` 已验证的收尾逻辑（去 archiso hook、重建 initramfs、装 GRUB、写 fstab、设 root 密码、关 liveuser 服务）。
+- **做什么**：`unpackfs` 模块指向 arch-mini 自己的 `/arch/x86_64/airootfs.sfs`，把定制好的 rootfs 解到目标分区，`calamares-final` 复用 `install-iso-to-disk.sh` 已验证的收尾逻辑（去 archiso hook、重建 initramfs、装 GRUB、写 fstab、设 root 密码、关 liveuser 服务）。
 - **优点**：完整保留桌面/主题/中文/liveuser 等定制；可离线；与现有路线 A 同源，风险可控。
 - **缺点**：ArchWiki 明确把"解包 squashfs"列为**非受支持**安装方法；内核无正常包管理记录，`pacman -Syu` 升内核时需留意；交付给他人长期使用时规范性问题。
 - **适配两个 profile**：配置骨架共用，仅内核路径、keyring 名、mirror 工具（reflector vs pacman-mirrors）分支处理。
@@ -68,7 +68,7 @@
 
 无论选哪条路线，以下差异都必须在 Calamares 配置/脚本里体现，否则装出的系统不可用：
 
-1. **squashfs 路径**：arch-mini 是 `/arch/boot/x86_64/airootfs.sfs`，标准 archiso 是 `/arch/x86_64/airootfs.sfs`；`unpackfs` 模块的 `source` 必须改，否则解包失败。
+1. **squashfs 路径**：arch-mini 与标准 archiso 一致，都是 `/arch/x86_64/airootfs.sfs`（`arch/boot/x86_64/` 下只有 vmlinuz 与 initramfs.img）；Live 下 `unpackfs.conf` 的 `source` 为 `/run/archiso/bootmnt/arch/x86_64/airootfs.sfs`，多写一层 `boot` 会报"源文件系统不存在"。
 2. **去 Live initramfs**：当前 initramfs 含 `archiso` hook（用于 Live 挂载 squashfs）；装到磁盘后必须改为不含 archiso 的普通 initramfs 并重建，否则开机必现 Switch Root 失败。
 3. **root 密码与 PAM**：`passwd root` 改掉默认的 `root` 密码，并移除 `pam_unix.so` 的 `nullok`（`01-base-mod` 为 liveuser 加的），否则公开的默认密码 + SSH 对外 = 裸奔。
 4. **liveuser 服务**：`systemctl disable --now create-liveuser.service`，删除 `/etc/sudoers.d/liveuser`；是否保留按交付场景决定。

@@ -163,8 +163,10 @@ EOF
 configure_system() {
     log "在 chroot 内改造为磁盘系统（去 archiso hook、重建 initramfs、装 GRUB）"
 
-    # 离线安装：grub / efibootmgr 已由包清单（packages.x86_64）预装进 rootfs，
-    # 无需 pacman 联网。这里只校验工具确实存在，缺失时给出明确提示。
+    # 离线安装：grub / efibootmgr / dosfstools 已由包清单（packages.x86_64）
+    # 预装进 rootfs（dosfstools 提供 mkfs.fat，供 ISO 内手动分区或 Calamares
+    # 创建 FAT32 EFI 分区），无需 pacman 联网。这里只校验工具确实存在，缺失时
+    # 给出明确提示。宿主侧格式化 EFI 分区所需的 mkfs.fat 见 check_tools()。
     for tool in grub-install grub-mkconfig mkinitcpio; do
         [[ -x "$ROOT_MOUNT/usr/bin/$tool" ]] || \
             die "rootfs 缺少 $tool：请用包含 grub/efibootmgr 的新包清单重新 make iso"

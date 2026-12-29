@@ -19,11 +19,15 @@ mountpoint -q /proc || mount -t proc proc /proc           2>/dev/null || true
 mountpoint -q /sys  || mount -t sysfs sys /sys            2>/dev/null || true
 
 # 1. Drop the Live-only archiso hook from the initramfs config.
+# Only inspect the HOOKS= line: the header comment in mkinitcpio.conf says
+# "the archiso hook", so a whole-file grep would still match after sed has
+# already removed the real hook and falsely abort the installation.
 log "removing archiso hook"
-if grep -qE '(^|[[:space:]])archiso([[:space:]]|\))' /etc/mkinitcpio.conf; then
-    sed -i -E 's/[[:space:]]+archiso([[:space:]]*\))/\1/' /etc/mkinitcpio.conf
+get_hooks_line() { grep -E '^[[:space:]]*HOOKS=' /etc/mkinitcpio.conf | tail -1 || true; }
+if [[ "$(get_hooks_line)" == *archiso* ]]; then
+    sed -i -E '/^[[:space:]]*HOOKS=/ s/[[:space:]]+archiso([[:space:]]*\))/\1/' /etc/mkinitcpio.conf
 fi
-grep -qE '(^|[[:space:]])archiso([[:space:]]|\))' /etc/mkinitcpio.conf && \
+[[ "$(get_hooks_line)" != *archiso* ]] || \
     die "failed to remove archiso hook from /etc/mkinitcpio.conf"
 
 # 2. Regular linux preset (archlinux: vmlinuz-linux; manjaro: vmlinuz-<kver>).
@@ -47,13 +51,26 @@ mkinitcpio -p linux
 command -v grub-install >/dev/null || die "grub missing in rootfs (add grub to packages.x86_64)"
 command -v grub-mkconfig >/dev/null || die "grub-mkconfig missing in rootfs"
 if [[ -d /sys/firmware/efi ]]; then
-    [[ -d /boot/efi ]] || die "/boot/efi not mounted (assign an EFI mount point in the partitioner)"
-    log "installing UEFI GRUB (--removable fallback)"
-    grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck
-    if [[ ! -f /boot/efi/EFI/BOOT/BOOTX64.EFI && -f /boot/efi/EFI/BOOT/grubx64.efi ]]; then
-        cp /boot/efi/EFI/BOOT/grubx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI
+    # The FAT32 ESP may be mounted at /boot/efi (standard archiso layout) or
+    # directly at /boot (a common manual-partitioning choice, and what the
+    # Calamares GUI produces when /boot is picked as the ESP mount point).
+    # Detect by filesystem type rather than assuming one path.
+    ESP_DIR=""
+    for cand in /boot/efi /boot; do
+        ft="$(findmnt -n -o FSTYPE "$cand" 2>/dev/null || true)"
+        if [[ "$ft" == vfat || "$ft" == fat* || "$ft" == msdos ]]; then
+            ESP_DIR="$cand"
+            break
+        fi
+    done
+    [[ -n "$ESP_DIR" ]] || \
+        die "no FAT32 EFI partition mounted at /boot/efi or /boot; in the partitioner create a >=512M fat32 partition and set its mount point to /boot/efi (or /boot)"
+    log "installing UEFI GRUB (--removable fallback, esp: $ESP_DIR)"
+    grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" --removable --recheck
+    if [[ ! -f "$ESP_DIR/EFI/BOOT/BOOTX64.EFI" && -f "$ESP_DIR/EFI/BOOT/grubx64.efi" ]]; then
+        cp "$ESP_DIR/EFI/BOOT/grubx64.efi" "$ESP_DIR/EFI/BOOT/BOOTX64.EFI"
     fi
-    [[ -f /boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die "EFI/BOOT/BOOTX64.EFI missing after grub-install"
+    [[ -f "$ESP_DIR/EFI/BOOT/BOOTX64.EFI" ]] || die "EFI/BOOT/BOOTX64.EFI missing after grub-install"
 else
     # BIOS: need a boot partition flagged bios_grub for gpt, or MBR for msdos.
     BOOT_DISK="$(findmnt -n -o SOURCE / | sed -E 's/[0-9]+$//')"
@@ -83,6 +100,24 @@ fi
 log "disabling liveuser autologin"
 systemctl disable --now create-liveuser.service 2>/dev/null || true
 rm -f /etc/sudoers.d/liveuser
+
+# Calamares' users.conf defaultGroups puts the GUI user in wheel, but its
+# sudoersGroup0 drop-in is not always written (observed on Calamares 3.4.2:
+# /etc/sudoers.d/ empty and /etc/sudoers has no %wheel rule), leaving the
+# user with "a is not in the sudoers file". Install an explicit drop-in and
+# validate it with visudo so the system is never left without sudo.
+if [[ -n "$TARGET_USER" ]]; then
+    usermod -aG wheel "$TARGET_USER" 2>/dev/null || true
+fi
+mkdir -p /etc/sudoers.d
+cat > /etc/sudoers.d/10-wheel <<'EOF'
+%wheel ALL=(ALL:ALL) ALL
+EOF
+chmod 0440 /etc/sudoers.d/10-wheel
+visudo -cf /etc/sudoers.d/10-wheel >/dev/null 2>&1 || \
+    die "invalid sudoers drop-in /etc/sudoers.d/10-wheel"
+log "enabled sudo for wheel group"
+
 if [[ -d /etc/lightdm/lightdm.conf.d ]]; then
     rm -f /etc/lightdm/lightdm.conf.d/99-autologin.conf
     if [[ -n "$TARGET_USER" ]]; then
@@ -107,6 +142,17 @@ fi
 
 # 9. fstab: Calamares fstab module writes it; verify it is non-empty.
 [[ -s /etc/fstab ]] || die "/etc/fstab is empty (check the fstab module)"
+
+# 10. Remove the installer from the installed system. Only drop the two
+# installer packages (no -s: keep shared libraries) plus our configs/scripts
+# and the desktop launcher; filesystem tools (dosfstools, e2fsprogs, ...) stay
+# available to the user. pacman -R reads the local DB only, works offline.
+log "removing installer from installed system"
+pacman -R --noconfirm calamares kpmcore 2>/dev/null || true
+rm -rf /etc/calamares
+rm -f /usr/local/bin/calamares-before /usr/local/bin/calamares-final
+rm -f /usr/share/applications/calamares.desktop \
+      /usr/share/applications/arch-mini-install.desktop
 
 log "done: system is ready to boot from disk"
 exit 0

@@ -1,16 +1,54 @@
 #!/bin/bash
 # Calamares shellprocess @before -- runs in the LIVE system (dontChroot:true),
 # after partition+mount, before unpackfs. Do NOT unmount the ISO or the
-# squashfs: unpackfs still needs /run/archiso/bootmnt.
+# squashfs: unpackfs still needs the source path from modules/unpackfs.conf.
 set -u
 log() { printf '[arch-mini before] %s\n' "$*"; }
 
 log "preparing live environment for install"
 
-# Stop the live-user auto-creation and autologin services so they cannot
-# interfere while Calamares creates the real user in the target.
+# create-liveuser.service is a one-shot that already ran at boot; stopping it
+# is harmless and keeps it from re-running while Calamares creates the real
+# user in the target.
+#
+# CRITICAL: NEVER stop lightdm.service here. Calamares runs inside the
+# lightdm/liveuser X session; stopping lightdm kills the X server and systemd
+# SIGKILLs the whole app-calamares.slice (including Calamares itself) right
+# after this job, leaving a black screen and an empty target partition.
 systemctl stop create-liveuser.service 2>/dev/null || true
-systemctl stop lightdm.service 2>/dev/null || true
+
+# Make sure unpackfs's source exists before Calamares gets to that job.
+# Normally the archiso initramfs hook mounts the ISO at /run/archiso/bootmnt;
+# if only udisks2/LXQt auto-mounted it under /run/media/liveuser/<LABEL>,
+# expose that mount at /run/archiso/bootmnt via symlink (or bind mount if the
+# directory already exists). Read the source from unpackfs.conf so this stays
+# in sync with INSTALL_DIR / TARGET_ARCH set by install.sh.
+unpack_conf="/etc/calamares/modules/unpackfs.conf"
+sfs_path=""
+if [[ -f "$unpack_conf" ]]; then
+    sfs_path="$(sed -n 's/^[[:space:]]*-[[:space:]]*source:[[:space:]]*"\([^"]*\)".*/\1/p' \
+        "$unpack_conf" | head -1)"
+fi
+if [[ -n "$sfs_path" && ! -f "$sfs_path" ]]; then
+    sfs_rel="${sfs_path#/run/archiso/bootmnt/}"
+    if [[ "$sfs_rel" != "$sfs_path" ]]; then
+        for base in /run/media/liveuser/* /run/media/*/* /media/* /mnt/*; do
+            [[ -f "$base/$sfs_rel" ]] || continue
+            if [[ -d /run/archiso/bootmnt && ! -L /run/archiso/bootmnt ]]; then
+                mount --bind "$base" /run/archiso/bootmnt 2>/dev/null || true
+            else
+                ln -sfn "$base" /run/archiso/bootmnt 2>/dev/null || true
+            fi
+            log "exposed ISO mount: $base -> /run/archiso/bootmnt"
+            break
+        done
+    fi
+fi
+if [[ -n "$sfs_path" && ! -f "$sfs_path" ]]; then
+    log "ERROR: unpackfs source not found: $sfs_path"
+    log "candidate mounts: $(ls -d /run/archiso/bootmnt /run/media/liveuser/* /run/media/*/* 2>/dev/null || true)"
+    exit 1
+fi
 
 # Calamares mounts the target at its own rootMountPoint; nothing else needed.
 log "done (target will be populated by unpackfs)"
