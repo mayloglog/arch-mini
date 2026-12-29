@@ -11,11 +11,11 @@
 calamares/
 ├── settings.conf                       # Calamares 主配置：模块序列 + 两个脚本实例
 ├── modules/
-│   ├── welcome.conf                    # 欢迎页分区提示（推荐擦盘、EFI 挂载点说明）
+│   ├── welcome.conf                    # 欢迎页分区提示（推荐擦盘、EFI 挂载点、BIOS/GPT 说明）
 │   ├── unpackfs.conf                   # 解包 airootfs.sfs 到目标根分区
 │   ├── shellprocess-before.conf        # Live 环境准备脚本（chroot 前）
 │   ├── shellprocess-final.conf         # 目标系统收尾脚本（chroot 内）
-│   ├── partition.conf                  # 手动分区 + 可选“擦盘”向导
+│   ├── partition.conf                  # 手动分区 + 可选“擦盘”向导（GPT + hybrid BIOS/EFI 布局）
 │   ├── users.conf                      # GUI 创建的用户进 wheel(sudo) 组
 │   └── locale.conf                     # 保留中文字体/locale
 ├── branding/arch-mini/branding.desc    # 品牌文案（无需图片资源）
@@ -38,7 +38,7 @@ calamares/
 
 1. 去掉 `/etc/mkinitcpio.conf` 里的 `archiso` hook（否则换 Root 失败，见 [PITFALLS](PITFALLS.zh-CN.md)）。
 2. 删 `archiso.preset`、生成常规 `linux.preset`，按真实内核（`vmlinuz-linux` 或 manjaro 的 `vmlinuz-<kver>`）重建 initramfs。
-3. 装 UEFI GRUB（用 `--removable` 生成固件通用 fallback `EFI/BOOT/BOOTX64.EFI`，兼容 VBox）；BIOS 下走 `i386-pc`。清理 Live 内核参数。
+3. 装 UEFI GRUB（用 `--removable` 生成固件通用 fallback `EFI/BOOT/BOOTX64.EFI`，兼容 VBox）；BIOS/Legacy 下走 `i386-pc`，若 GPT 盘缺少 `bios_grub` 分区则用 `parted` 在首分区前的空闲区自动补建（1~2MiB，设 `bios_grub` 标志），避免 `will not proceed with blocklists`。清理 Live 内核参数。
 4. 安全加固：`passwd -l root` 锁定 root，移除 PAM 的 `nullok`，`PermitRootLogin prohibit-password`（Live ISO 的默认 `root`/`root` 仅供调试，绝不能带进磁盘系统）。
 5. 停并禁用 `create-liveuser.service`、删 liveuser 的 sudoers；显式写 `/etc/sudoers.d/10-wheel`（`%wheel ALL=(ALL:ALL) ALL`，`visudo -cf` 校验）并为 GUI 用户补 `usermod -aG wheel`，保证安装后可用 sudo；把 LightDM 自动登录用户改成 GUI 创建的用户。
 6. 确保 `NetworkManager` enabled、`systemd-networkd` disabled，删 `20-wired.network`（与 Cinnamon 文档坑 7 一致）。
@@ -53,7 +53,7 @@ calamares/
 2. rootfs 里 keyring 已初始化（本项目 `build.sh` 已对两个 profile 自动 `setup_keyring`）。
 3. 包清单含 `grub` + `efibootmgr`（两个 profile 的 `packages.x86_64` 已预装，保证离线安装）。
 4. 目标 ISO 有图形桌面（本方案在 Cinnamon 上验证思路；KDE/GNOME 同样适用，只需保证 `calamares` 能启动）。
-5. 构建机可联网执行一次 `pacman -S calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools`（由 `install.sh` 自动完成，只需一次，之后固化进 ISO）。`dosfstools` 等是 `kpmcore` 的可选依赖，不装的话 KPMCore 会在手动分区界面隐藏 FAT32，导致无法创建 EFI 分区。
+5. 构建机可联网执行一次 `pacman -S calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted`（由 `install.sh` 自动完成，只需一次，之后固化进 ISO）。`dosfstools` 等是 `kpmcore` 的可选依赖，不装的话 KPMCore 会在手动分区界面隐藏 FAT32，导致无法创建 EFI 分区；`parted` 供 BIOS+GPT 补建 `bios_grub` 使用。
 
 ---
 
@@ -87,9 +87,9 @@ TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro
 ```bash
 bash /root/calamares-bundle/install.sh      # 无参数即自动识别 chroot；--in-chroot 仍兼容
 
-# 确认安装成功（含 FAT32/EFI 所需的 dosfstools）
-pacman -Q calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools
-command -v mkfs.fat
+# 确认安装成功（含 FAT32/EFI 所需的 dosfstools 与 BIOS+GPT 所需的 parted）
+pacman -Q calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted
+command -v mkfs.fat parted
 ls /etc/calamares/settings.conf /usr/local/bin/calamares-final
 
 exit    # 退出 chroot
@@ -137,7 +137,7 @@ TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro
 1. 用 ISO 启动，进入桌面（liveuser 自动登录）。
 2. 打开桌面的 **“Install Linux”** 启动器（或终端 `calamares`）。
 3. 依次填写：语言 → 键盘 → 分区 → 用户（用户名/密码）→ 摘要。
-   - **分区**：至少给 `/`；UEFI 还需一个 FAT32 分区挂载 `/boot/efi`（512M 足够）。可用“擦盘”向导自动建 EFI(512M)+root。
+   - **分区**：至少给 `/`；UEFI 还需一个 FAT32 分区挂载 `/boot/efi`（512M 足够）。可用“擦盘”向导（GPT + hybrid BIOS/EFI 布局，自动含 `bios_grub` 与 EFI）+root。BIOS/Legacy 手动分区若用 GPT，需另建 1~2MiB 无文件系统分区并设 `bios_grub` 标志（或选 MBR/msdos 分区表）。
    - 选“手动分区”时可自定义大小、文件系统与挂载点，正是这套方案的卖点。
    - 若“文件系统”下拉里看不到 `fat32`（只显示 ext2/ext3/ext4/swap/LUKS/MINIX），是 rootfs 缺 `dosfstools`：KPMCore 按 `mkfs.*` 工具是否存在过滤列表，重跑 `install.sh` 或 `pacman -S dosfstools` 后重启 Calamares 即可。
 4. 点“安装”，Calamares 会解包 squashfs 并在目标系统内执行收尾脚本。
@@ -184,6 +184,7 @@ whoami                                       # GUI 创建的用户
 - **`unpackfs` 路径**：`build.sh` 把 squashfs 放在 `<ISO>/arch/x86_64/airootfs.sfs`（内核/initramfs 才在 `arch/boot/x86_64/`），Live 下 ISO 挂载于 `/run/archiso/bootmnt`，故正确 source 为 `/run/archiso/bootmnt/arch/x86_64/airootfs.sfs`。`install.sh` 会按 `INSTALL_DIR` 与 `TARGET_ARCH` 自动重写该路径；`calamares-before` 在解包前校验并在 ISO 只被自动挂载到 `/run/media/liveuser/<LABEL>` 时补上 `/run/archiso/bootmnt` 链接。
 - **`calamares-final` 去 archiso hook 的校验范围**：mkinitcpio.conf 的头部注释含 `the archiso hook`，全文件 grep 会假阳性报 `failed to remove archiso hook`；脚本现只检查 `HOOKS=` 行（详见 `PITFALLS.zh-CN.md`）。
 - **EFI 分区挂载点**：手动分区既可以把 FAT32 ESP 挂到 `/boot/efi`（引导式擦盘方案默认），也可以直接挂到 `/boot`；`calamares-final` 用 `findmnt` 按 filesystem type 自动探测 ESP 目录，并将 `--efi-directory` 与 `BOOTX64.EFI` 校验都指向它，两种布局都能生成 `--removable` 的 UEFI GRUB。
+- **BIOS + GPT 的 `bios_grub` 要求**：`partition.conf` 设 `defaultPartitionTableType: gpt` 与 `createHybridBootloaderLayout: true`，引导式擦盘同时生成 `bios_grub` 与 EFI 分区，同一方案在 UEFI 与 Legacy/BIOS 下都能装；手动分区漏建时 `calamares-final` 用 `parted` 在首分区前的空闲区建分区并设 `bios_grub` 标志兜底（详见 `PITFALLS.zh-CN.md`）。
 - **路线甲的固有限制**：解包 squashfs 装出的系统不受 ArchWiki “受支持安装方法” 背书；内核无包管理记录，`pacman -Syu` 升内核时需留意（见调研报告路线甲缺点）。若要长期交付，按调研报告路线乙改为 pacstrap 全新安装。
 - **root 默认密码**：Live ISO 的 root 密码默认 `root`、仅供 SSH 调试；`calamares-final` 已锁定 root 并移除 `nullok`，安装后的磁盘系统不能用默认密码的 root 登录，请用 GUI 用户的 sudo。
 

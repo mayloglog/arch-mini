@@ -96,7 +96,9 @@ fi
 # optional dependencies of kpmcore, so plain `pacman -S calamares kpmcore`
 # leaves fat32 (and hence the EFI System Partition) unavailable. Keep this list
 # in sync with userFilesystems in modules/partition.conf.
-CALAMARES_PKGS="calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools"
+# parted is used by calamares-final to create a bios_grub partition on GPT
+# disks when installing in Legacy/BIOS mode.
+CALAMARES_PKGS="calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted"
 log "installing calamares package + filesystem tools ($CALAMARES_PKGS)"
 if (( IN_CHROOT )); then
     pacman -S --noconfirm --needed $CALAMARES_PKGS || {
@@ -113,12 +115,16 @@ else
         die "cannot install calamares"
     }
 fi
-# Guard against a broken/partial install: without mkfs.fat KPMCore hides FAT32.
+# Guard against a broken/partial install: without mkfs.fat KPMCore hides FAT32;
+# without parted calamares-final cannot add bios_grub on a BIOS+GPT disk.
 if (( IN_CHROOT )); then
     command -v mkfs.fat >/dev/null || die "mkfs.fat missing; FAT32/EFI partition cannot be created"
+    command -v parted >/dev/null || die "parted missing; BIOS+GPT install cannot create bios_grub"
 else
     [[ -x "$ROOTFS/usr/bin/mkfs.fat" || -x "$ROOTFS/usr/sbin/mkfs.fat" ]] || \
         die "mkfs.fat missing in $ROOTFS; FAT32/EFI partition cannot be created"
+    [[ -x "$ROOTFS/usr/bin/parted" || -x "$ROOTFS/usr/sbin/parted" ]] || \
+        die "parted missing in $ROOTFS; BIOS+GPT install cannot create bios_grub"
 fi
 
 # --- 2. copy configuration -------------------------------------------------

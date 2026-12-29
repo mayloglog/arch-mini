@@ -72,8 +72,32 @@ if [[ -d /sys/firmware/efi ]]; then
     fi
     [[ -f "$ESP_DIR/EFI/BOOT/BOOTX64.EFI" ]] || die "EFI/BOOT/BOOTX64.EFI missing after grub-install"
 else
-    # BIOS: need a boot partition flagged bios_grub for gpt, or MBR for msdos.
-    BOOT_DISK="$(findmnt -n -o SOURCE / | sed -E 's/[0-9]+$//')"
+    # BIOS: i386-pc GRUB embeds core.img into the post-MBR gap on msdos disks,
+    # but on GPT disks it REQUIRES a BIOS Boot Partition (type ef02, bios_grub
+    # flag); otherwise grub-install refuses to use unreliable blocklists.
+    # Guided partitioning uses createHybridBootloaderLayout to create one; this
+    # is the safety net for manual partitioning where the user forgot it.
+    BOOT_DISK="$(findmnt -n -o SOURCE / | sed -E 's/p?[0-9]+$//')"
+    PTTYPE="$(blkid -p -s PTTYPE -o value "$BOOT_DISK" 2>/dev/null || true)"
+    if [[ "$PTTYPE" == "gpt" ]] && \
+       ! parted -s "$BOOT_DISK" print 2>/dev/null | grep -qi 'bios_grub'; then
+        log "GPT disk $BOOT_DISK has no BIOS Boot Partition; creating one in the leading free space"
+        # parted -m prints the first free region (between the GPT header and
+        # the first 1MiB-aligned partition) as: 1:34s:2047s:2014s:free;
+        read -r free_start free_end <<< "$(parted -m -s "$BOOT_DISK" unit s print free 2>/dev/null |
+            awk -F: '$NF ~ /^free;?$/ { gsub(/s/, "", $2); gsub(/s/, "", $3); print $2, $3; exit }')"
+        [[ -n "${free_start:-}" && -n "${free_end:-}" && $((free_end - free_start)) -ge 1024 ]] || \
+            die "no usable free space before the first partition on $BOOT_DISK for a BIOS Boot Partition; create a 1-2MiB partition with the bios_grub flag in the partitioner"
+        command -v parted >/dev/null || die "parted missing in rootfs (add parted to CALAMARES_PKGS)"
+        parted -s -a none "$BOOT_DISK" unit s mkpart primary "${free_start}s" "${free_end}s" || \
+            die "failed to create BIOS Boot Partition on $BOOT_DISK"
+        new_part="$(parted -m -s "$BOOT_DISK" unit s print | awk -F: -v s="${free_start}s" '$2 == s {print $1; exit}')"
+        [[ -n "$new_part" ]] || die "cannot locate the newly created BIOS Boot Partition on $BOOT_DISK"
+        parted -s "$BOOT_DISK" set "$new_part" bios_grub on || \
+            die "failed to set bios_grub flag on partition $new_part"
+        partprobe "$BOOT_DISK" 2>/dev/null || true
+        udevadm settle 2>/dev/null || true
+    fi
     log "installing BIOS GRUB to $BOOT_DISK"
     grub-install --target=i386-pc --recheck "$BOOT_DISK"
 fi
