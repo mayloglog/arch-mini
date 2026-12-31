@@ -18,35 +18,45 @@ log "preparing live environment for install"
 systemctl stop create-liveuser.service 2>/dev/null || true
 
 # Make sure unpackfs's source exists before Calamares gets to that job.
-# Normally the archiso initramfs hook mounts the ISO at /run/archiso/bootmnt;
-# if only udisks2/LXQt auto-mounted it under /run/media/liveuser/<LABEL>,
-# expose that mount at /run/archiso/bootmnt via symlink (or bind mount if the
-# directory already exists). Read the source from unpackfs.conf so this stays
-# in sync with INSTALL_DIR / TARGET_ARCH set by install.sh.
+# Normally the archiso initramfs hook mounts the ISO at /run/archiso/bootmnt.
+# Under Ventoy / Rufus / udisks2 auto-mount, /run/archiso/bootmnt does NOT
+# exist when this job runs; with our `copytoram` kernel parameter the archiso
+# hook has already copied airootfs.sfs to /run/archiso/copytoram/airootfs.sfs,
+# which is the most reliable source regardless of how the ISO was booted.
+# Read the target path from unpackfs.conf so this stays in sync with
+# INSTALL_DIR / TARGET_ARCH set by install.sh.
 unpack_conf="/etc/calamares/modules/unpackfs.conf"
 sfs_path=""
 if [[ -f "$unpack_conf" ]]; then
     sfs_path="$(sed -n 's/^[[:space:]]*-[[:space:]]*source:[[:space:]]*"\([^"]*\)".*/\1/p' \
         "$unpack_conf" | head -1)"
 fi
-if [[ -n "$sfs_path" && ! -f "$sfs_path" ]]; then
-    sfs_rel="${sfs_path#/run/archiso/bootmnt/}"
-    if [[ "$sfs_rel" != "$sfs_path" ]]; then
-        for base in /run/media/liveuser/* /run/media/*/* /media/* /mnt/*; do
-            [[ -f "$base/$sfs_rel" ]] || continue
-            if [[ -d /run/archiso/bootmnt && ! -L /run/archiso/bootmnt ]]; then
-                mount --bind "$base" /run/archiso/bootmnt 2>/dev/null || true
-            else
-                ln -sfn "$base" /run/archiso/bootmnt 2>/dev/null || true
-            fi
-            log "exposed ISO mount: $base -> /run/archiso/bootmnt"
-            break
-        done
+[[ -n "$sfs_path" ]] || sfs_path="/run/archiso/bootmnt/arch/x86_64/airootfs.sfs"
+sfs_rel="${sfs_path#/run/archiso/bootmnt/}"
+
+if [[ ! -f "$sfs_path" ]]; then
+    found=""
+    for cand in /run/archiso/copytoram/airootfs.sfs \
+                /run/media/liveuser/*/"$sfs_rel" \
+                /run/media/*/*/"$sfs_rel" \
+                /media/*/"$sfs_rel" \
+                /mnt/*/"$sfs_rel"; do
+        [[ -f "$cand" ]] || continue
+        found="$cand"
+        break
+    done
+    if [[ -n "$found" ]]; then
+        # A file-level symlink works for both the flat copytoram layout and an
+        # ISO-root auto-mount, without changing the ISO mount itself.
+        [[ -L /run/archiso/bootmnt ]] && rm -f /run/archiso/bootmnt
+        mkdir -p "$(dirname "$sfs_path")"
+        ln -sfn "$found" "$sfs_path"
+        log "exposed unpackfs source: $found -> $sfs_path"
     fi
 fi
-if [[ -n "$sfs_path" && ! -f "$sfs_path" ]]; then
+if [[ ! -f "$sfs_path" ]]; then
     log "ERROR: unpackfs source not found: $sfs_path"
-    log "candidate mounts: $(ls -d /run/archiso/bootmnt /run/media/liveuser/* /run/media/*/* 2>/dev/null || true)"
+    log "candidate mounts: $(ls -d /run/archiso/bootmnt /run/archiso/copytoram /run/media/liveuser/* /run/media/*/* 2>/dev/null || true)"
     exit 1
 fi
 
