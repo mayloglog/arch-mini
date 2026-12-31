@@ -38,7 +38,7 @@ calamares/
 
 1. 去掉 `/etc/mkinitcpio.conf` 里的 `archiso` hook（否则换 Root 失败，见 [PITFALLS](PITFALLS.zh-CN.md)）。
 2. 删 `archiso.preset`、生成常规 `linux.preset`，按真实内核（`vmlinuz-linux` 或 manjaro 的 `vmlinuz-<kver>`）重建 initramfs。
-3. 装 UEFI GRUB（用 `--removable` 生成固件通用 fallback `EFI/BOOT/BOOTX64.EFI`，兼容 VBox）；BIOS/Legacy 下走 `i386-pc`，若 GPT 盘缺少 `bios_grub` 分区则用 `parted` 在首分区前的空闲区自动补建（1~2MiB，设 `bios_grub` 标志），避免 `will not proceed with blocklists`。清理 Live 内核参数。
+3. 装引导器（以**实际挂载的 FAT32 ESP** 判定，不依赖 LiveCD 的启动模式或根盘 MBR/GPT 分区表）：有 ESP 就走 UEFI，优先 `--bootloader-id=arch-mini` 注册独立 NVRAM 启动项（不动 Windows/Ubuntu 的 `EFI/BOOT/BOOTX64.EFI`），efivars 不可写时才退回 `--removable` 并先备份原文件；检测到 ESP 上的 `EFI/Microsoft/Boot/bootmgfw.efi` 时自动在 `40_custom` 添加 Windows chainload 菜单项。无 ESP 且非 UEFI 时走 BIOS `i386-pc`，若 GPT 盘缺少 `bios_grub` 分区则用 `parted` 在首分区前的空闲区自动补建（1~2MiB，设 `bios_grub` 标志），避免 `will not proceed with blocklists`。清理 Live 内核参数。
 4. 安全加固：`passwd -l root` 锁定 root，移除 PAM 的 `nullok`，`PermitRootLogin prohibit-password`（Live ISO 的默认 `root`/`root` 仅供调试，绝不能带进磁盘系统）。
 5. 停并禁用 `create-liveuser.service`、删 liveuser 的 sudoers；显式写 `/etc/sudoers.d/10-wheel`（`%wheel ALL=(ALL:ALL) ALL`，`visudo -cf` 校验）并为 GUI 用户补 `usermod -aG wheel`，保证安装后可用 sudo；把 LightDM 自动登录用户改成 GUI 创建的用户。
 6. 确保 `NetworkManager` enabled、`systemd-networkd` disabled，删 `20-wired.network`（与 Cinnamon 文档坑 7 一致）。
@@ -53,7 +53,7 @@ calamares/
 2. rootfs 里 keyring 已初始化（本项目 `build.sh` 已对两个 profile 自动 `setup_keyring`）。
 3. 包清单含 `grub` + `efibootmgr`（两个 profile 的 `packages.x86_64` 已预装，保证离线安装）。
 4. 目标 ISO 有图形桌面（本方案在 Cinnamon 上验证思路；KDE/GNOME 同样适用，只需保证 `calamares` 能启动）。
-5. 构建机可联网执行一次 `pacman -S calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted`（由 `install.sh` 自动完成，只需一次，之后固化进 ISO）。`dosfstools` 等是 `kpmcore` 的可选依赖，不装的话 KPMCore 会在手动分区界面隐藏 FAT32，导致无法创建 EFI 分区；`parted` 供 BIOS+GPT 补建 `bios_grub` 使用。
+5. 构建机可联网执行一次 `pacman -S calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted efibootmgr`（由 `install.sh` 自动完成，只需一次，之后固化进 ISO）。`dosfstools` 等是 `kpmcore` 的可选依赖，不装的话 KPMCore 会在手动分区界面隐藏 FAT32，导致无法创建 EFI 分区；`parted` 供 BIOS+GPT 补建 `bios_grub` 使用；`efibootmgr` 供 UEFI 注册 NVRAM 启动项使用。
 
 ---
 
@@ -163,7 +163,8 @@ grep -c 'shellprocess@final' /etc/calamares/settings.conf   # 应为 2：instanc
 ```bash
 grep HOOKS /etc/mkinitcpio.conf              # 不应含 archiso
 ls /etc/mkinitcpio.d/linux.preset            # 存在，archiso.preset 已删
-ls /boot/efi/EFI/BOOT/BOOTX64.EFI            # UEFI fallback 引导器存在
+ls /boot/efi/EFI/arch-mini/grubx64.efi        # UEFI GRUB 存在（/boot 为 ESP 时路径为 /boot/EFI/arch-mini/）
+efibootmgr | grep -i arch-mini                # 已注册独立 NVRAM 启动项
 passwd -S root | awk '{print $2}'            # 应为 L（锁定）
 systemctl is-enabled NetworkManager.service  # enabled
 systemctl is-enabled systemd-networkd.service # disabled
@@ -177,13 +178,13 @@ whoami                                       # GUI 创建的用户
 ## 6. 已知边界与待验证
 
 - **已在 Live CD 上实测 GUI 启动与模块加载**（Calamares 3.4.2）：`settings.conf` 补齐必需键 `hide-back-and-next-during-exec`、`quit-at-end`；`branding.desc` 补齐 `slideshow`、`images`、`productIcon`/`productLogo`（配套 `icon.svg`，缺失会在 `Branding.cpp` 触发 Qt 断言崩溃）；`partition.conf` 使用 `defaultFileSystemType`；exec 序列删除不存在的 `services-systemd` 模块。启动后 56 个模块加载正常、可见欢迎页与分区页，仅剩 `os-prober` 与"尚未选择分区方案"等 Live 环境预期提示。
-- **尚未完成真实装盘全流程**：用 GUI 分区 → 解包 squashfs → `calamares-final` 收尾 → 重启进磁盘，仍需你在测试机上实测一次。
+- **已实测真实装盘全流程**：GUI 分区 → 解包 squashfs → `calamares-final` 收尾 → 重启进磁盘；实测中发现 Ventoy+`copytoram` 找不到 squashfs、以及 UEFI/BIOS 引导模式误判与 Windows 双启动缺失问题，均已修复（详见 `PITFALLS.zh-CN.md` G 节）。新版引导逻辑需在下一轮 ISO 上回归验证。
 - **`calamares-before` 不要停 lightdm**：它运行在 lightdm 的 liveuser 会话内，停掉 lightdm 会让 systemd 连 Calamares 一起 SIGKILL，表现为点安装后黑屏、目标盘为空（详见 `PITFALLS.zh-CN.md` G 节）。
 - **在 Live 系统里预览 GUI**：把 `calamares/` 放进系统后执行 `bash install.sh --live`（跳过 chroot 守卫，直接装进当前 Live 系统，重启即失效）；正式打 ISO 仍按第 3 节装进 rootfs。
 - **模块名随版本增删**：`settings.conf` 里的 `networkcfg` / `services-systemd` / `hwclock` 等在不同 Calamares 版本可能改名。若启动报“module not found”，用 `calamares -d` 看 Modules 页，删掉缺失模块即可（不影响核心流程）。
 - **`unpackfs` 路径与 Ventoy / `copytoram`**：`build.sh` 把 squashfs 放在 `<ISO>/arch/x86_64/airootfs.sfs`（内核/initramfs 才在 `arch/boot/x86_64/`），原生 archiso 启动时 ISO 挂载于 `/run/archiso/bootmnt`，故正确 source 为 `/run/archiso/bootmnt/arch/x86_64/airootfs.sfs`。`install.sh` 会按 `INSTALL_DIR` 与 `TARGET_ARCH` 自动重写该路径。实测 **Ventoy 启动**时 `/run/archiso/bootmnt` 根本不存在，且 `calamares-before` 执行时 udisks2 尚未自动挂载 ISO（只看到 `/run/media/liveuser/VTOYEFI`），导致 `ERROR: unpackfs source not found` 安装中止；但内核参数 `copytoram` 已让 archiso hook 把 squashfs 复制到 `/run/archiso/copytoram/airootfs.sfs`。现 `calamares-before` 按 `/run/archiso/copytoram/airootfs.sfs` → `/run/media/*/*/<相对路径>` 等顺序查找，并用文件级软链补到 `unpackfs.conf` 期望的路径，原生启动与 Ventoy 启动均可用。
 - **`calamares-final` 去 archiso hook 的校验范围**：mkinitcpio.conf 的头部注释含 `the archiso hook`，全文件 grep 会假阳性报 `failed to remove archiso hook`；脚本现只检查 `HOOKS=` 行（详见 `PITFALLS.zh-CN.md`）。
-- **EFI 分区挂载点**：手动分区既可以把 FAT32 ESP 挂到 `/boot/efi`（引导式擦盘方案默认），也可以直接挂到 `/boot`；`calamares-final` 用 `findmnt` 按 filesystem type 自动探测 ESP 目录，并将 `--efi-directory` 与 `BOOTX64.EFI` 校验都指向它，两种布局都能生成 `--removable` 的 UEFI GRUB。
+- **EFI 分区挂载点与 MBR + UEFI 兜底**：手动分区既可以把 FAT32 ESP 挂到 `/boot/efi`（引导式擦盘方案默认），也可以直接挂到 `/boot`；`calamares-final` 用 `findmnt` 按 filesystem type 自动探测 ESP 目录，并从设备名解析 ESP 所在磁盘与分区号（不依赖 `lsblk` 的 `PKNAME`/`PARTNUM` 列）。**只要存在 ESP 就走 UEFI 分支**，即便根盘是老式 MBR 分区表、或 LiveCD 以 BIOS/Legacy 模式（如 Ventoy）启动；只有确实没有 ESP 且非 UEFI 时才走 BIOS 分支。`EFI/arch-mini/grub.cfg` stub 缺失时会按 `/boot`（ESP 作 `/boot`）或 `/boot/efi`（标准布局）分别重建。UEFI 优先注册独立 NVRAM 项 `--bootloader-id=arch-mini`，NVRAM 不可写才退回 `--removable` 并备份原 `BOOTX64.EFI`；若 ESP 有 Windows EFI 文件，会自动加入 Windows Boot Manager 菜单项。详见 `PITFALLS.zh-CN.md` G 节。
 - **BIOS + GPT 的 `bios_grub` 要求**：`partition.conf` 设 `defaultPartitionTableType: gpt` 与 `createHybridBootloaderLayout: true`，引导式擦盘同时生成 `bios_grub` 与 EFI 分区，同一方案在 UEFI 与 Legacy/BIOS 下都能装；手动分区漏建时 `calamares-final` 用 `parted` 在首分区前的空闲区建分区并设 `bios_grub` 标志兜底（详见 `PITFALLS.zh-CN.md`）。
 - **路线甲的固有限制**：解包 squashfs 装出的系统不受 ArchWiki “受支持安装方法” 背书；内核无包管理记录，`pacman -Syu` 升内核时需留意（见调研报告路线甲缺点）。若要长期交付，按调研报告路线乙改为 pacstrap 全新安装。
 - **root 默认密码**：Live ISO 的 root 密码默认 `root`、仅供 SSH 调试；`calamares-final` 已锁定 root 并移除 `nullok`，安装后的磁盘系统不能用默认密码的 root 登录，请用 GUI 用户的 sudo。

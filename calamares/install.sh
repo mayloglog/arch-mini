@@ -97,8 +97,9 @@ fi
 # leaves fat32 (and hence the EFI System Partition) unavailable. Keep this list
 # in sync with userFilesystems in modules/partition.conf.
 # parted is used by calamares-final to create a bios_grub partition on GPT
-# disks when installing in Legacy/BIOS mode.
-CALAMARES_PKGS="calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted"
+# disks when installing in Legacy/BIOS mode; efibootmgr registers the UEFI
+# NVRAM boot entry when efivarfs is writable in the chroot.
+CALAMARES_PKGS="calamares kpmcore dosfstools e2fsprogs xfsprogs btrfs-progs f2fs-tools parted efibootmgr"
 log "installing calamares package + filesystem tools ($CALAMARES_PKGS)"
 if (( IN_CHROOT )); then
     pacman -S --noconfirm --needed $CALAMARES_PKGS || {

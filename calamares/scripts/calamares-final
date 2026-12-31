@@ -47,31 +47,118 @@ command -v mkinitcpio >/dev/null || die "mkinitcpio missing in rootfs"
 log "rebuilding initramfs"
 mkinitcpio -p linux
 
-# 4. Bootloader: UEFI removable fallback (works in VBox without NVRAM entries).
+# 4. Bootloader: choose UEFI vs BIOS by the ACTUAL EFI System Partition, NOT by
+#    the LiveCD's boot mode (/sys/firmware/efi) or the root disk's label
+#    (MBR/GPT). An old MBR system disk with a FAT32 ESP (e.g. Windows installed
+#    in UEFI mode on a legacy MBR data/root disk) must still get UEFI GRUB;
+#    conversely a UEFI-booted LiveCD installing onto a BIOS-only machine must
+#    not assume an ESP exists. Detect the ESP from fstab / live mounts first.
 command -v grub-install >/dev/null || die "grub missing in rootfs (add grub to packages.x86_64)"
 command -v grub-mkconfig >/dev/null || die "grub-mkconfig missing in rootfs"
-if [[ -d /sys/firmware/efi ]]; then
-    # The FAT32 ESP may be mounted at /boot/efi (standard archiso layout) or
-    # directly at /boot (a common manual-partitioning choice, and what the
-    # Calamares GUI produces when /boot is picked as the ESP mount point).
-    # Detect by filesystem type rather than assuming one path.
-    ESP_DIR=""
+
+detect_esp() {  # sets ESP_DIR ESP_SRC ESP_DISK ESP_PART ESP_UUID
+    local cand ft src
     for cand in /boot/efi /boot; do
         ft="$(findmnt -n -o FSTYPE "$cand" 2>/dev/null || true)"
-        if [[ "$ft" == vfat || "$ft" == fat* || "$ft" == msdos ]]; then
-            ESP_DIR="$cand"
-            break
-        fi
+        case "$ft" in
+            vfat|fat*|msdos)
+                src="$(findmnt -n -o SOURCE "$cand" 2>/dev/null || true)"
+                [[ -n "$src" && -b "$src" ]] || continue
+                ESP_DIR="$cand"
+                ESP_SRC="$src"
+                # Derive disk/part number from the device path: lsblk's PKNAME
+                # and PARTNUM columns are missing in some Live ISOs (busybox
+                # / older util-linux), so parse the name instead.
+                ESP_PART="${src##*[!0-9]}"
+                [[ "$ESP_PART" =~ ^[0-9]+$ ]] || ESP_PART=""
+                if [[ -n "$ESP_PART" && "$src" == *p"$ESP_PART" ]]; then
+                    ESP_DISK="${src%p${ESP_PART}}"
+                else
+                    ESP_DISK="${src%${ESP_PART}}"
+                fi
+                ESP_UUID="$(blkid -s UUID -o value "$src" 2>/dev/null || true)"
+                return 0
+                ;;
+        esac
     done
-    [[ -n "$ESP_DIR" ]] || \
-        die "no FAT32 EFI partition mounted at /boot/efi or /boot; in the partitioner create a >=512M fat32 partition and set its mount point to /boot/efi (or /boot)"
-    log "installing UEFI GRUB (--removable fallback, esp: $ESP_DIR)"
-    grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" --removable --recheck
-    if [[ ! -f "$ESP_DIR/EFI/BOOT/BOOTX64.EFI" && -f "$ESP_DIR/EFI/BOOT/grubx64.efi" ]]; then
-        cp "$ESP_DIR/EFI/BOOT/grubx64.efi" "$ESP_DIR/EFI/BOOT/BOOTX64.EFI"
+    return 1
+}
+
+BOOT_ID="arch-mini"
+if detect_esp; then
+    log "EFI System Partition: $ESP_DIR ($ESP_SRC, disk $ESP_DISK part ${ESP_PART:-?}, uuid $ESP_UUID)"
+    # efivarfs is usually read-only/absent inside Calamares' chroot. Mount it
+    # when available and prefer a dedicated NVRAM boot entry (--bootloader-id)
+    # so EFI/BOOT/BOOTX64.EFI used by Windows/Ubuntu is left untouched.
+    if [[ -d /sys/firmware/efi ]]; then
+        mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
     fi
-    [[ -f "$ESP_DIR/EFI/BOOT/BOOTX64.EFI" ]] || die "EFI/BOOT/BOOTX64.EFI missing after grub-install"
+    if [[ -w /sys/firmware/efi/efivars ]] && command -v efibootmgr >/dev/null; then
+        log "installing UEFI GRUB with NVRAM entry $BOOT_ID"
+        grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" \
+            --bootloader-id="$BOOT_ID" --recheck
+    else
+        log "efivars not writable in chroot; installing UEFI GRUB without NVRAM"
+        grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" \
+            --bootloader-id="$BOOT_ID" --no-nvram --recheck
+        if command -v efibootmgr >/dev/null && [[ -b "$ESP_DISK" && -n "$ESP_PART" ]] && \
+           efibootmgr -c -d "$ESP_DISK" -p "$ESP_PART" -L "$BOOT_ID" \
+                      -l '\EFI\arch-mini\grubx64.efi' >/dev/null 2>&1; then
+            log "registered NVRAM entry $BOOT_ID"
+        else
+            # Last resort: UEFI fallback path. Back up the original first.
+            FALLBACK="$ESP_DIR/EFI/BOOT/BOOTX64.EFI"
+            if [[ -f "$FALLBACK" && ! -f "$FALLBACK.arch-mini.bak" ]]; then
+                cp -a "$FALLBACK" "$FALLBACK.arch-mini.bak"
+                log "backed up original $FALLBACK -> $FALLBACK.arch-mini.bak"
+            fi
+            grub-install --target=x86_64-efi --efi-directory="$ESP_DIR" \
+                --bootloader-id="$BOOT_ID" --removable --recheck
+            log "installed UEFI --removable fallback (NVRAM unavailable)"
+        fi
+    fi
+
+    # Recreate the EFI stub if grub-install did not, for both layouts:
+    #   /boot = ESP        -> GRUB config is /grub/grub.cfg on the ESP
+    #   /boot/efi = ESP    -> GRUB config is /boot/grub/grub.cfg on root
+    STUB="$ESP_DIR/EFI/$BOOT_ID/grub.cfg"
+    if [[ ! -s "$STUB" ]]; then
+        if [[ "$ESP_DIR" == "/boot" ]]; then
+            printf 'search --no-floppy --fs-uuid --set=root %s\nset prefix=($root)/grub\nconfigfile /grub/grub.cfg\n' \
+                "$ESP_UUID" > "$STUB"
+        else
+            ROOT_SRC="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+            ROOT_UUID="$(blkid -s UUID -o value "$ROOT_SRC" 2>/dev/null || true)"
+            printf 'search --no-floppy --fs-uuid --set=root %s\nset prefix=($root)/boot/grub\nconfigfile /boot/grub/grub.cfg\n' \
+                "$ROOT_UUID" > "$STUB"
+        fi
+    fi
+
+    # Windows dual-boot: os-prober cannot run inside Calamares' chroot, so add
+    # an explicit chainload entry pointing at the ESP's Windows EFI binary.
+    # Never touch EFI/Microsoft/Boot/.
+    if [[ -f "$ESP_DIR/EFI/Microsoft/Boot/bootmgfw.efi" ]]; then
+        if ! grep -q 'EFI/Microsoft/Boot/bootmgfw.efi' /etc/grub.d/40_custom 2>/dev/null; then
+            cat >> /etc/grub.d/40_custom <<EOF
+
+menuentry "Windows Boot Manager" --class windows --class os {
+    insmod part_gpt
+    insmod part_msdos
+    insmod fat
+    insmod chain
+    search --no-floppy --fs-uuid --set=root $ESP_UUID
+    chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}
+EOF
+            log "added Windows Boot Manager chainload entry"
+        fi
+    fi
+    if [[ -f /etc/default/grub ]]; then
+        sed -i 's/^#\?GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' /etc/default/grub
+    fi
 else
+    [[ -d /sys/firmware/efi ]] && \
+        die "UEFI system but no FAT32 ESP mounted at /boot/efi or /boot; create a >=512M FAT32 partition with the boot/esp flag and mount it at /boot/efi (or /boot)"
     # BIOS: i386-pc GRUB embeds core.img into the post-MBR gap on msdos disks,
     # but on GPT disks it REQUIRES a BIOS Boot Partition (type ef02, bios_grub
     # flag); otherwise grub-install refuses to use unreliable blocklists.
