@@ -1,7 +1,7 @@
 # ISO 打包前清理清单
 
 > 目标：让 `make iso` 生成的 squashfs / ISO 干净整洁，不带构建残留与无用大文件。
-> 执行方式二选一：**推荐在 chroot 内执行**（下方「推荐」章节），或在工程根目录（假设在远程 `/mnt/D/arch-mini/`）直接操作 `new_building_os/`（第 1–5 组）。
+> 执行方式二选一：**推荐在 chroot 内执行**（下方「推荐」章节），或在工程根目录（假设你的路径为远程 `/mnt/D/arch-mini/`，请按实际替换）直接操作 `new_building_os/`（第 1–5 组）。
 > 建议时机：执行 `make iso` 之前；chroot 版可在 `make chroot` 会话里清理完直接 `exit`。
 > 下面每条命令独立可执行，按需要整段复制；**本文只列命令，不会自动执行删除**。
 
@@ -9,7 +9,7 @@
 
 chroot 的根就是 `new_building_os/`，命令里全部使用 `/boot`、`/usr/share` 等绝对路径，**即使漏写前缀也删不到宿主系统**（宿主侧若漏写 `new_building_os/` 会真删宿主目录）。另外 chroot 内只需按绝对路径操作，不必反复拼接 `new_building_os/`。
 
-进入方式（远程工程目录 `/mnt/D/arch-mini/`）：
+进入方式（假设你的远程工程目录为 `/mnt/D/arch-mini/`）：
 
 ```bash
 make chroot #进入 rootfs；退出时自动卸载 /dev /proc /sys /run 与包缓存 bind mount

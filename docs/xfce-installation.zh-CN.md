@@ -211,19 +211,19 @@ systemctl enable lightdm.service
 systemctl set-default graphical.target
 ```
 
-图形登录后需要一个普通用户（不建议直接用 root 登录 greeter）。新建用户并设密码（把 `a` 换成你想要的用户名）：
+图形登录后需要一个普通用户（不建议直接用 root 登录 greeter）。新建用户并设密码（把 `<用户名>` 换成你想要的用户名）：
 
 ```
-useradd -m a
-passwd a
+useradd -m <用户名>
+passwd <用户名>
 ```
 
-**`passwd` 后面跟的是用户名，不是密码**：想给 `a` 设密码必须写 `passwd a`，然后按提示输入两次密码（屏幕不回显字符，属正常）。如果写成 `passwd 1`，`passwd` 会把 `1` 当用户名，报 `passwd: Provided user name is not a valid name`（用户名也不能是纯数字）；若只是想把密码设成 `1`，正确做法是 `passwd a` 后在两个提示里都输入 `1`。可用 `id a` 确认用户已建好。
+**`passwd` 后面跟的是用户名，不是密码**：想给 `<用户名>` 设密码必须写 `passwd <用户名>`，然后按提示输入两次密码（屏幕不回显字符，属正常）。如果误写成纯数字（如 `passwd 123`），`passwd` 会把它当用户名，报 `passwd: Provided user name is not a valid name`（用户名也不能是纯数字）；正确做法是 `passwd <用户名>` 后在两个提示里都输入你要设置的密码。可用 `id <用户名>` 确认用户已建好。
 
-新建用户默认**不能 sudo**：Arch 的 `/etc/sudoers` 里 `%wheel` 那行是注释掉的，只 `useradd` 会出现 `a 未出现在 sudoers 文件中`。以 root 执行下面三条无引号短命令，然后**退出重新登录**让组信息生效：
+新建用户默认**不能 sudo**：Arch 的 `/etc/sudoers` 里 `%wheel` 那行是注释掉的，只 `useradd` 会出现 `<用户名> 未出现在 sudoers 文件中`。以 root 执行下面三条无引号短命令，然后**退出重新登录**让组信息生效：
 
 ```
-usermod -aG wheel a
+usermod -aG wheel <用户名>
 sed -i /^#.*wheel/s/^#// /etc/sudoers
 visudo -c
 ```

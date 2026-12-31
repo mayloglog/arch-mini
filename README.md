@@ -104,7 +104,7 @@ The SSH setup and the `root` password are decided by the **Auto-install SSH** qu
 
 `make customize` also works when reusing a rootfs: switching between y and n is authoritative — `02-ssh-mod` undoes the previous mode (sets or clears the root password, enables or disables sshd), so `make iso` after a rebuild reflects the new choice.
 
-**When SSH is on (y):** once the Live system has an IP (wired DHCP is enabled by `mods/01-base-mod`), connect with `ssh root@<ip>`. Find the IP with `ip addr` on the console (or check your DHCP / VirtualBox NAT leases). Behind VirtualBox NAT, add a port-forward (host `127.0.0.1:2222` → guest `22`) and connect with `ssh -p 2222 root@127.0.0.1`; see [docs/vbox-ssh-workflow.zh-CN.md](docs/vbox-ssh-workflow.zh-CN.md). Host keys are generated on first boot and change every boot.
+**When SSH is on (y):** once the Live system has an IP (wired DHCP is enabled by `mods/01-base-mod`), connect with `ssh root@<ip>`. Find the IP with `ip addr` on the console (or check your DHCP / VirtualBox NAT leases). Behind VirtualBox NAT, add a port-forward (host `127.0.0.1:<host-port>` → guest `22`) and connect with `ssh -p <host-port> root@127.0.0.1`; see [docs/vbox-ssh-workflow.zh-CN.md](docs/vbox-ssh-workflow.zh-CN.md). Host keys are generated on first boot and change every boot.
 
 > Security: the `root` / `root` default (y mode) and the empty-password root (n mode) are for local/Live debugging only. Set a password with `passwd root` and disable password login before any networked or public deployment.
 

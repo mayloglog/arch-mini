@@ -62,12 +62,12 @@ calamares/
 > 关键顺序：**先 `make chroot` 进入 rootfs → 在 chroot 内安装 Calamares → 退出 chroot → `make iso`**。
 > ISO 是 rootfs 的快照，不能在 `make iso` 之后才装。
 
-以下假设你已在 Arch 构建机上，`/mnt/D/arch-mini` 为项目目录。
+以下假设你已在 Arch 构建机上，且**假设你的路径为 `/mnt/D/arch-mini`** 作为项目目录；请按自己的实际路径替换下面命令中的目录。
 
 ### 3.1 先把 bundle 放进 rootfs（进入 chroot 之前，宿主机侧）
 
 ```bash
-cd /mnt/D/arch-mini
+cd <你的工程目录>
 ls calamares/settings.conf calamares/scripts/      # 确认已从开发机同步过来
 sudo mkdir -p new_building_os/root/calamares-bundle
 sudo cp -a calamares/. new_building_os/root/calamares-bundle/
@@ -118,9 +118,9 @@ TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro
 直接挂载 rootfs 后调用 `install.sh` 的宿主机模式：
 
 ```bash
-cd /mnt/D/arch-mini
-printf '1\n' | sudo -S -p "" bash calamares/install.sh new_building_os
-printf '1\n' | sudo -S -p "" ls new_building_os/etc/calamares/settings.conf \
+cd <你的工程目录>
+printf '<密码>\n' | sudo -S -p "" bash calamares/install.sh new_building_os
+printf '<密码>\n' | sudo -S -p "" ls new_building_os/etc/calamares/settings.conf \
     new_building_os/usr/local/bin/calamares-final \
     new_building_os/usr/share/applications/arch-mini-install.desktop
 TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro Cinnamon" \
@@ -128,7 +128,7 @@ TARGET_DISTRO=manjaro TARGET_NAME=manjaro-cinnamon TARGET_BUSINESS_NAME="Manjaro
 ```
 
 > 宿主机模式用 `chroot ... pacman -S`，需 rootfs 的 `/dev`、`/proc`、`/sys` 已挂载且 keyring 可用；若报挂载点缺失，先按 `build.sh --chroot` 的挂载逻辑 bind mount 后再调用。
-> 非交互喂命令时若 sudo 凭证已缓存，多喂的密码行会被当成命令执行（曾踩过 `1: command not found`）；更稳的是先 `sudo -v`，再用命令作参数。
+> 非交互喂命令时若 sudo 凭证已缓存，多喂的密码行会被当成命令执行（曾出现 `<密码>: command not found`）；更稳的是先 `sudo -v`，再用命令作参数。
 
 ---
 

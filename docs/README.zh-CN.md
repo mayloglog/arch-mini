@@ -104,7 +104,7 @@ make fix-perms  # 恢复可执行位并将 CRLF 转为 Unix 行尾；其余目�
 
 `make customize` 在复用 rootfs 时也有效：y/n 切换是**权威**的——`02-ssh-mod` 会撤销上一次的模式（设置或清空 root 密码、启用或禁用 sshd），所以重建后 `make iso` 反映新选择。
 
-**选 y 时**：Live 系统拿到 IP 后（有线 DHCP 由 `mods/01-base-mod` 自动配置），用 `ssh root@<ip>` 连接。在控制台用 `ip addr` 查看 IP（或查 DHCP / VirtualBox NAT 租约）。VirtualBox NAT 场景需加端口转发（宿主 `127.0.0.1:2222` → 客户机 `22`），再执行 `ssh -p 2222 root@127.0.0.1`；详见 [vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)。host key 在首次启动时生成，每次启动都会变化。
+**选 y 时**：Live 系统拿到 IP 后（有线 DHCP 由 `mods/01-base-mod` 自动配置），用 `ssh root@<ip>` 连接。在控制台用 `ip addr` 查看 IP（或查 DHCP / VirtualBox NAT 租约）。VirtualBox NAT 场景需加端口转发（宿主 `127.0.0.1:<主机端口>` → 客户机 `22`），再执行 `ssh -p <主机端口> root@127.0.0.1`；详见 [vbox-ssh-workflow.zh-CN.md](vbox-ssh-workflow.zh-CN.md)。host key 在首次启动时生成，每次启动都会变化。
 
 > 安全：默认的 `root` / `root`（y）和空密码 root（n）都仅供本地/Live 调试。联网或公开部署前请用 `passwd root` 设置密码并关闭密码登录。
 

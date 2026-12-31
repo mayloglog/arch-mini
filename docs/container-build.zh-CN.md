@@ -123,4 +123,4 @@ KEEP_DOWNLOADED_PKGS == "1"  且  CI != "1"   →  启用项目内 pacman-cache/
 4. **磁盘**：rootfs + squashfs + ISO 至少留 10G+；构建机还要放 Docker 镜像。
 5. **内核无关**：容器共享宿主内核，但 ISO 里的内核由 pacstrap 安装，与 Ubuntu 内核无关；`mkinitcpio` 在 rootfs 内执行。
 6. **CRLF**：从 Windows 克隆的仓库，`make` 各目标会自动 `fix-perms` 转行尾；直接进入 `build.sh` 前先执行一次 `make fix-perms`。
-7. **非交互喂 chroot 命令**：若不用 `-it` 而用 stdin 喂命令，sudo 凭证已缓存时多喂的密码行会漏进 chroot 变成 `1: command not found`，优先用交互式 `-it`。
+7. **非交互喂 chroot 命令**：若不用 `-it` 而用 stdin 喂命令，sudo 凭证已缓存时多喂的密码行会漏进 chroot 变成 `<密码>: command not found`，优先用交互式 `-it`。
