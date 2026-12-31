@@ -4,7 +4,7 @@
 > 
 > 适用：arch-mini / manjaro-mini 使用 **LightDM + Cinnamon**（或 XFCE 等 LightDM 会话）安装的磁盘系统。Live ISO 因 `liveuser` 自动登录，平时不会显示登录界面，但把配置固化进 rootfs 后，安装出的磁盘系统直接生效。
 > 
-> 配置键位已对照上游 `slick-greeter 2.2.15` 源码核实（本地克隆 `D:\GitHub\slick-greeter`，远程 Manjaro `extra` 包 `lightdm-slick-greeter 2.2.15-1` 同版本）。
+> 配置键位已对照上游 `slick-greeter 2.2.15` 源码核实（假设你的本地克隆路径为 `D:\GitHub\slick-greeter`，远程 Manjaro `extra` 包 `lightdm-slick-greeter 2.2.15-1` 同版本；路径请按实际替换）。
 
 ---
 
@@ -376,7 +376,7 @@ Live ISO 使用 `liveuser` 自动登录，看不到 greeter；但把包与配置
 
 ## 8. 源码依据（slick-greeter 2.2.15）
 
-本地克隆 `D:\GitHub\slick-greeter`（tag `2.2.15`，与远程 Manjaro 包同版本）：
+假设你的本地克隆路径为 `D:\GitHub\slick-greeter`（tag `2.2.15`，与远程 Manjaro 包同版本；路径请按实际替换）：
 
 | 文件                                                          | 关键结论                                                                                                    |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |

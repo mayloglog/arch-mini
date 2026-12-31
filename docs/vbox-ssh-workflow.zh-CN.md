@@ -3,7 +3,7 @@
 本文记录一套实际用过的开发工作流：用 `qemu-nbd` 在 Linux 宿主上把 VDI 做成可启动系统，挂回 VirtualBox 后，通过 SSH 从 Windows 宿主操作虚拟机、并用 `scp` 同步工程目录继续 `make` 构建。适用于"键盘输入不便、想直接粘贴命令和复制文本输出"的场景。
 
 > **脱敏约定**：下文示例统一按以下假设书写，请替换成你自己的实际环境：
-> - 假设你的 Windows 工程目录为 `D:/GitHub/arch-mini`（Git Bash 中为 `/d/GitHub/arch-mini`），Windows 侧保存产物目录为 `<你的Windows保存目录>`
+> - 假设你的路径为 `D:/GitHub/arch-mini`（Windows 工程目录示例，Git Bash 中为 `/d/GitHub/arch-mini`；请按实际替换），Windows 侧保存产物目录为 `<你的Windows保存目录>`
 > - 假设你的路径为 `/mnt/D`（虚拟机内部的挂载目录，未必映射回 Windows 的 D 盘），虚拟机内工程目录为 `/mnt/D/arch-mini`
 > - 假设你的 VirtualBox NAT 端口转发规则为宿主 `127.0.0.1:<主机端口>` → 客户机 `22`，SSH 登录用户为 `<用户名>`、密码为 `<密码>`
 > - 命令中统一使用 `<主机端口>`、`<用户名>`、`<密码>`、`<你的工程目录>` 等占位符
@@ -123,7 +123,7 @@ scp -P <主机端口> <用户名>@127.0.0.1:/mnt/D/arch-mini/dist/arch-base-*.is
 
 ```powershell
 cd "<你的Windows保存目录>"
-certutil -hashfile arch-base-1.0.0-2612131425-x86_64.iso SHA256
+certutil -hashfile "<实际ISO文件名>.iso" SHA256
 ```
 
 把输出的哈希与 `.sha256` 文件里的值对一下，一致即完整。scp 不支持断点续传，中途断了就整条命令重跑（ISO 约 264 MB）。

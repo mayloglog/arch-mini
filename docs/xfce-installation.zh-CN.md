@@ -30,7 +30,7 @@
   echo 'nameserver 223.5.5.5' >> /etc/resolv.conf
   ```
 
-- **磁盘余量**：Live 根分区的 overlay 可写层是 **tmpfs（内存盘）**，archiso 默认把它的上限写死为 **`cow_spacesize=256M`**——与虚拟机给了多少内存无关（实测宿主可见 24 GB 内存，可写层仍是 256M）。装大包前先看：
+- **磁盘余量**：Live 根分区的 overlay 可写层是 **tmpfs（内存盘）**，archiso 默认把它的上限写死为 **`cow_spacesize=256M`**——与虚拟机给了多少内存无关（即使宿主可见内存较大，例如假设为 24 GB，可写层仍是 256M）。装大包前先看：
 
   ```
   df -h /run/archiso/cowspace
@@ -121,7 +121,7 @@ xinit: server error
 
 ### 坑 4：CoW 可写层只有 256M，装 XFCE / 大字体时空间不足
 
-现象：`df -h /` 显示根分区只有 256M、可用约 109M， pacman 打印磁盘空间检查后中止；`xfce4` + 字体解压后数百 MB（其中 `noto-fonts-cjk` 单项约 298 MiB），必然装不下。**这不是物理内存不够**——实测 VBox 分配 24 GB 内存时，可写层仍是 256M。
+现象：`df -h /` 显示根分区只有 256M、可用约 109M， pacman 打印磁盘空间检查后中止；`xfce4` + 字体解压后数百 MB（其中 `noto-fonts-cjk` 单项约 298 MiB），必然装不下。**这不是物理内存不够**——即使给 VBox 分配较大内存（例如假设为 24 GB），可写层仍是 256M。
 
 根因：archiso 的 overlay 可写层挂载在 `/run/archiso/cowspace`，大小由内核参数 `cow_spacesize=` 控制，**官方默认值写死为 `256M`**，与物理内存无关（mkinitcpio-archiso 的 `hooks/archiso`：`cow_spacesize="$(getarg 'cow_spacesize' '256M')"`）。
 
